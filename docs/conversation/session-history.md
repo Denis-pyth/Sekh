@@ -63,3 +63,28 @@ The user is located in Nigeria and targeting the working class—busy profession
 The complete system-generated JSONL event streams are also preserved in this directory:
 - `transcript.jsonl`: Compact machine-readable action stream.
 - `transcript_full.jsonl`: Full payload logs including code diffs and responses.
+
+---
+
+## 4. December 2026 Update — SEKH v2.1, Live Production Launch & Phase 6/7 Handoff
+
+- **Rebrand & Repo:** Unified brand from *Sous / Logit* to **SEKH** (*"Your work. Documented."*). GitHub moved to `https://github.com/Denis-pyth/Sekh.git`.
+- **Live Stack:** Frontend on Vercel (`https://sekh.app`), backend + Postgres on Heroku (`https://api.sekh.app`, Basic dyno + ACM SSL), Resend magic links on `mail.sekh.app`, contact email `usesekh.app@gmail.com`.
+- **Production Status Verified:**
+  - `GET /api/auth-meta/providers` → Google, GitHub, and Email Magic Link live.
+  - `GET /api/integrations/status` → `notionOAuthConfigured`, `jiraOAuthConfigured`, `slackOAuthConfigured`, and `googleCalendarOAuthConfigured` all `true`.
+  - Gemini default model updated to `gemini-3.5-flash-lite` (with transient retry/fallback to `gemini-3.5-flash`).
+  - Public `/privacy` and `/terms` deployed (`3e8669e`), covering Nigeria **NDPA 2023 + GAID 2025**, **Google API Limited Use** (`calendar.events`, zero AI training), **EU/UK GDPR**, and **US CCPA/CPRA**.
+  - Domain ownership verified in Google Search Console; Branding verified & published. Google `calendar.events` **Sensitive Scope** review submitted (no restricted scopes → **no CASA security assessment needed**).
+- **Major Frontend & UX Shipped (`acf9872` .. `264fc1a`):**
+  - Full SEKH v2.1 Warm Ivory / Matte Charcoal redesign, `Plus Jakarta Sans`, `236px` sidebar + mobile bottom bar, `⌘K` search, `V`/`N` hotkeys, flat matte journal-page checkmark SVG on open Home header.
+  - Pure-JSX `MarkdownDocument` renderer + 100% client-side exports (**Vector PDF**, HTML-based **Word `.doc`**, **Markdown `.md`**, **JSON**).
+  - Flexible **Reporting Window** picker (`DateRangePicker.tsx`, `calendarDate.ts`, defaults to **Last 7 days**, `Last N days`, entry-dot calendar, Reset, backend `startDate`/`endDate`/`rangeLabel`).
+  - Real Web Audio `AnalyserNode` mic-reactive voice waveform (2-min cap), Capture/QuickVoice **Reset**, persistent **`Pushed to Reminders`** confirmation + instant sidebar counts, mobile Calendar button visible on `ReminderItem`.
+  - Instant-paint Auth UI (no loading spinner), 3-stage guest funnel (dismissible welcome modal with inline Google/GitHub → 10-min active nudge → 3-hour active gate), calm dismissible **`InlineNotice`** + **`toFriendlyError`** everywhere.
+  - `README.md` fully updated (`08dfa00`).
+- **Key Billing & Credits Research Locked for Next Agent:**
+  - **Do NOT use Lemon Squeezy** (sunsetting March 31, 2027). Recommended: **Paystack** (Nigeria/Africa NGN) + **Paddle** (global USD/EUR/GBP MoR).
+  - **Google credits clarification:** Consumer Google AI Pro includes **`$10/mo`** developer credits (`developers.google.com/program`), NOT `$300`. The `$300` GCP trial does not cover standalone AI Studio keys. Use **Google for Startups Cloud Start Tier (`$2,000` + 12 mo Workspace Business Plus)** + **Microsoft Founders Hub** (Azure OpenAI).
+  - **Full next steps (Phase 6 Billing + Phase 7 Credits/Grants/Distribution/Ops)** are maintained in **`AGENTS.md`**.
+

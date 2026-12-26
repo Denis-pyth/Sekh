@@ -1,130 +1,193 @@
 # AGENTS.md — Development Guide for AI Agents & Contributors
 
 ## Project Overview
-**Sous** is an open-source, local-first work journal, standup copilot, and proof-of-work tracker designed for tired builders, remote workers, and busy professionals. It turns messy, late-night braindumps into structured standups, actionable reminders, and permanent accomplishment logs.
+**SEKH** (*"Your work. Documented."*) is a local-first personal work journal, standup copilot, and career evidence platform designed for working professionals across engineering, product, design, consulting, operations, and business. It turns messy daily notes or voice memos into structured standups, actionable reminders, a searchable proof-of-work journal, and evidence-grounded performance reports.
 
 - **Repository Path:** `C:\Users\Admin\Desktop\Sous`
-- **GitHub Origin:** `https://github.com/Denis-pyth/Sous-app.git`
+- **GitHub Origin:** `https://github.com/Denis-pyth/Sekh.git` *(local remote may still point to legacy `Sous-app.git` which redirects on GitHub)*
+- **Live Production URLs:**
+  - Frontend (Vercel): `https://sekh.app` *(SPA rewrites via `vercel.json`, `VITE_API_URL=https://api.sekh.app`)*
+  - Backend + Postgres (Heroku Basic dyno + ACM SSL): `https://api.sekh.app` *(started via `Procfile` + `heroku-postbuild`)*
+  - Email Subdomain (Resend magic links): `mail.sekh.app`
+  - Public Legal Pages: `https://sekh.app/privacy` · `https://sekh.app/terms`
+  - Founder / Privacy Contact: `usesekh.app@gmail.com` *(upgrade to `@sekh.app` alias once Google Workspace Business Plus is claimed)*
 - **Primary Tech Stack:**
-  - React 18 + TypeScript + Vite
-  - Tailwind CSS v4 (@tailwindcss/vite)
-  - TanStack Query v5 (`@tanstack/react-query`) for resilient asynchronous server-state
-  - Local-first persistence via `localStorage` (debounced)
-  - Target AI Engine: Google Gemini API (structured outputs with `gemini-2.5-flash`)
-  - Integration Targets: Jira, Notion, Slack, Linear, Local Reminders
+  - Frontend: React 18 + TypeScript + Vite 7 + Tailwind CSS v4 (`@tailwindcss/vite`) + TanStack Query v5 + React Router v7 + Lucide Icons
+  - Backend: Express 4 + TypeScript + Drizzle ORM + PostgreSQL (`pg`) + Zod + `express-rate-limit`
+  - Auth: Auth.js (`@auth/express`, `@auth/drizzle-adapter`) — **Google OAuth**, **GitHub OAuth**, **Resend** passwordless email magic links
+  - AI Engine: Strategy Pattern (`server/src/services/ai/`) — default **Google Gemini** (`gemini-3.5-flash-lite` with retry/fallback to `gemini-3.5-flash`, strict JSON `responseSchema`); switchable to OpenAI, Groq, DeepSeek, OpenRouter
+  - Multi-Tenant OAuth Integrations (all live & verified `true` on `https://api.sekh.app/api/integrations/status`): **Slack**, **Notion**, **Jira Cloud** (Atlassian 3LO + refresh rotation), **Google Calendar** (`calendar.events`)
 
 ---
 
-## Architectural Principles
+## Architectural & UX Guardrails (DO NOT REGRESS)
 
 1. **Local-First & Offline-Resilient:**
-   - Never lose user input. Drafts must always auto-save locally (`src/hooks/useAutosaveDraft.ts`).
-   - Network dropouts, power outages, and latency spikes must be handled gracefully with optimistic UI and automatic retries.
+   - Never lose user input. Drafts auto-save locally (`src/hooks/useAutosaveDraft.ts`).
+   - Guests use `localStorage` strictly without hitting authenticated CRUD endpoints; signing in migrates local entries/reminders into PostgreSQL with deduplication (`src/lib/guestSync.ts`).
+   - Keep `LOCAL_COUNTS_EVENT` dispatched whenever local Journal/Reminders change so sidebar counts stay live.
 
-2. **Feature-Driven Structure:**
-   - Feature code lives in `src/features/<feature-name>/`:
-     - `types.ts` (Domain definitions)
-     - `hooks/` (Data fetching, mutations, integration dispatches)
-     - `components/` (Presentation components)
-   - Cross-cutting components live in `src/components/`.
+2. **SEKH v2.1 Design System (`src/index.css`, `.stitch/DESIGN.md`):**
+   - Light (Warm Ivory): `#FAFAF7` canvas, `#F3F4F0` sidebar, `#FFFFFF` surface, `#E3E6E1` hairlines, `#14583D` Forest Green accent.
+   - Dark (Matte Charcoal): `#111312` canvas, `#0B0D0C` sidebar, `#161918` surface, `#222624` hairlines, `#76C893` Sage Green accent.
+   - **Never** render `#76C893` text/icons on light surfaces. No green-tinted dark card mud, no gradient hero boxes, no pill-badge spam.
+   - Typography: `Plus Jakarta Sans` + tabular numerals (`.sekh-tabular`).
+   - Keep Home (`/`) **public and unauthenticated** (required for Google OAuth verification). Use the dismissible welcome modal (`GuestSignInNudge.tsx`) rather than redirecting `/` to `/auth`.
 
-3. **High-Craft UI/UX (Linear / Raycast aesthetic):**
-   - No generic "sloppy AI" boilerplate.
-   - Deep obsidian/charcoal surfaces, subtle 1px borders (`border-border`), crisp typography, monospace accents for issue keys and timestamps, and keyboard-first accessibility (`Ctrl+Enter` / `Cmd+Enter`).
+3. **Instant-Paint Auth & Calm Error Handling:**
+   - Auth UI (`Auth.tsx`, `GuestSignInNudge.tsx`) renders Google, GitHub, and Email **immediately** with zero `/api/auth-meta/providers` loading spinner.
+   - All errors use calm, minimal, dismissible **`InlineNotice`** (`src/components/InlineNotice.tsx`) + **`toFriendlyError`** (`src/lib/friendlyError.ts`) — **no** loud glaring red slabs and **no** raw developer messages (`Failed to fetch`, `Cannot reach backend`, `HTTP 502`, etc.).
 
-4. **Structured AI Outputs:**
-   - AI calls must use structured JSON schema (`responseSchema` in Gemini) to prevent hallucinated formats and guarantee frontend type safety.
+4. **Security & Compliance:**
+   - OAuth access/refresh tokens encrypted at rest with **AES-256-GCM** (`server/src/utils/tokenCrypto.ts`, `enc:v1:...`).
+   - OAuth CSRF `state` signed with **HMAC-SHA256** + `crypto.timingSafeEqual` + 15-min TTL (`server/src/utils/oauthState.ts`).
+   - Production returns `401` on `/api/work-logs`, `/api/reminders`, and `/api/integrations/*/push` without a valid Auth.js session. Zero OAuth secrets in the browser.
+   - AI rate limits (`server/src/middleware/aiRateLimit.ts`): Guest `3/24h` per IP per bucket (`transcribe`, `capture`, `report` → `429` prompting free sign-in); Signed-in `30/hour`. Currently **in-memory** — replace with Postgres counters in Phase 6 (Billing).
+   - **Google OAuth Compliance:** Only uses `openid email profile` (non-sensitive) + `https://www.googleapis.com/auth/calendar.events` (**sensitive, NOT restricted — NO CASA audit needed**). Never add Gmail/Drive restricted scopes without explicit founder approval. Never train AI/ML models on Google user data.
+   - **Exports stay 100% client-side** (`src/lib/exportDocument.ts`): vector PDF (hidden print iframe), HTML-based Word `.doc` (UTF-8 BOM + Word XML namespaces), Markdown `.md`, and JSON backup/import.
 
 ---
 
 ## Folder Structure
-```
-Sous-app/
-├── public/                 # Static assets
+```text
+Sous/
+├── public/                         # SEKH favicons, SVG marks, app icons
 ├── src/
-│   ├── components/         # Shared layouts, modals, and auth gates
-│   │   ├── AuthGate.tsx
-│   │   └── Layout.tsx
+│   ├── components/                 # Layout, ModalDialog, InlineNotice, DateRangePicker,
+│   │                               # MarkdownDocument, QuickVoiceSheet, GuestSignInNudge,
+│   │                               # ReminderItem/List/AddReminderBar/FilterTabs, SekhLogo
 │   ├── features/
-│   │   └── capture/        # Work braindump & standup generator
-│   │       ├── types.ts
-│   │       ├── hooks/
-│   │       │   ├── useCaptureMutation.ts
-│   │       │   └── useIntegrationDispatch.ts
-│   │       └── components/
-│   │           ├── BraindumpEditor.tsx
-│   │           ├── StandupResultCard.tsx
-│   │           └── ExtractedTodoList.tsx
-│   ├── hooks/              # Global custom hooks (useAuth, useAutosaveDraft)
-│   ├── lib/                # Third-party SDK clients (Supabase, Gemini API)
-│   ├── pages/              # Top-level view routes (Capture, Home/Journal, Settings)
-│   ├── App.tsx             # Route declarations
-│   ├── index.css           # Design tokens, themes, animations
-│   └── main.tsx            # QueryClientProvider & root mount
-├── AGENTS.md               # Context & guidelines for AI assistants
-└── README.md               # Public project documentation
+│   │   ├── capture/                # hooks: useCaptureMutation, useVoiceDictation,
+│   │   │                           #        useIntegrationDispatch
+│   │   │                           # components: BraindumpEditor, StandupResultCard,
+│   │   │                           #             ExtractedTodoList
+│   │   └── journal/                # useWorkJournal, types
+│   ├── hooks/                      # useAuth (AuthProvider), useAutosaveDraft, useTheme
+│   ├── lib/                        # calendarDate, exportDocument, friendlyError, guestSync
+│   ├── pages/                      # HomeOverview, Capture, Home (Journal), Reports,
+│   │                               # Reminders, Settings, Auth, Privacy, Terms
+│   ├── types/                      # Shared API contract re-exports & Reminder types
+│   ├── App.tsx                     # Routes (public /auth, /privacy, /terms + shell routes)
+│   └── index.css                   # SEKH v2.1 tokens, Tailwind v4 theme, dialog/popover CSS
+├── server/
+│   ├── src/
+│   │   ├── contracts/index.ts      # Shared Client/Server TypeScript contracts
+│   │   ├── db/                     # Drizzle client & PostgreSQL schema (7 tables)
+│   │   ├── middleware/             # aiRateLimit, userContext
+│   │   ├── routes/                 # workLogs, reminders, slackOAuth, notionOAuth,
+│   │   │                           # jiraOAuth, googleCalendarOAuth
+│   │   ├── services/
+│   │   │   ├── ai/                 # gemini.ts, openaiCompatible.ts, types.ts
+│   │   │   └── integrations/       # slack.ts, notion.ts, jira.ts, googleCalendar.ts
+│   │   ├── utils/                  # tokenCrypto.ts (AES-256-GCM), oauthState.ts (HMAC)
+│   │   ├── auth.ts                 # Auth.js config (Google, GitHub, Resend)
+│   │   └── index.ts                # Express API entry point
+│   ├── drizzle.config.ts
+│   └── .env.example
+├── docs/conversation/              # session-history.md & raw transcripts
+├── Procfile                        # `web: cd server && npm start`
+├── vercel.json                     # SPA fallback rewrites
+├── AGENTS.md                       # Context, guardrails & live roadmap (keep updated)
+└── README.md                       # Public documentation
 ```
 
 ---
 
 ## Common Commands
-- `npm run dev`: Launch local Vite development server (frontend on `:5173`)
-- `npm run build`: Compile TypeScript and build production bundle
-- `npm run preview`: Preview production build
-- `cd server && npm run dev`: Launch Express API server (backend on `:5000`)
-- `cd server && npm run build`: Compile backend TypeScript
+- `npm run dev`: Frontend Vite dev server (`http://localhost:5173`)
+- `npx tsc --noEmit`: Frontend TypeScript check
+- `npm run build`: Frontend production bundle
+- `cd server && npm run dev`: Backend Express API (`http://localhost:5000`)
+- `cd server && npm run build`: Backend TypeScript compile
 - `cd server && npm run db:push`: Push Drizzle schema to PostgreSQL
 
 ---
 
 ## AI Agent Collaboration Rules (MANDATORY)
 
-1. **Act as a Senior Engineer & Product Designer — Never a Yes-Man:**
-   - Do **not** blindly agree with every request or rubber-stamp shortcuts.
-   - Actively challenge scope creep, premature scaling (e.g., building billion-user multi-tenant OAuth/infra before validating the core personal daily loop), inconsistent UX patterns, and security gaps (such as storing OAuth tokens unencrypted).
-   - Explain trade-offs clearly (speed to personal daily use vs. public SaaS readiness) and recommend the sharpest product decision.
-2. **Stay Anchored to the Core Product Loop & Phase Plan:**
-   - Core loop: **Raw Braindump (Text or Voice) → Crisp Standup → Permanent Proof-of-Work Journal + Reminders → 3–6 Month Performance Dossier → Workspace Dispatch**.
-   - Read `docs/conversation/session-history.md` and this file before proposing new work. Never invent parallel sprint numbering that contradicts the Phase 1–4 roadmap.
-3. **Update the Live Roadmap Below** at the end of every phase or significant change so status is never lost across sessions.
+1. **Act as a Senior Engineer, Product Manager & Designer — Never a Yes-Man:**
+   - Challenge scope creep, premature scaling, weak UX patterns, and security/legal gaps honestly.
+   - Explain trade-offs clearly (speed to launch vs. long-term scale) and recommend the sharpest decision.
+2. **Communication Style:**
+   - Keep replies **concise and direct** — the founder explicitly dislikes verbose walls of text.
+3. **Stay Anchored to the Core Product Loop & Phase Plan:**
+   - Core loop: **Raw Braindump (Voice or Text) → Crisp Standup → Proof-of-Work Journal + Reminders → Evidence-Grounded Report (Any Window) → Workspace Dispatch**.
+   - Read `docs/conversation/session-history.md` and this file before proposing new work. Do **not** invent parallel sprint numbering.
+4. **Update the Live Roadmap Below** at the end of every phase or significant change.
 
 ---
 
-## Live Roadmap (Phases 1–5 — ALWAYS KEEP UPDATED)
+## Live Roadmap (Phases 1–7 — ALWAYS KEEP UPDATED)
 
-### Completed
-- [x] **Foundation:** Local-first autosave (`useAutosaveDraft`), TanStack Query, responsive shell, guest-first access, Express + Drizzle ORM PostgreSQL schema, switchable AI Strategy Pattern, Auth.js middleware.
-- [x] **Phase 1 — Work Evidence Journal & Brag Document Generator:** Chronological Proof-of-Work timeline (`Home.tsx`, `JournalTimeline`, `WorkLogCard`), date grouping, keyword search, inline editing, `.md`/`.json` export/import, and 1–6 month Performance Dossier (`BragDocumentModal`).
-- [x] **Phase 2 — Interactive Reminders & Auto Roll-In:** Task queue (`Reminders.tsx`) with Today/Tomorrow/Scheduled/Completed filters, edit modal, and automatic roll-in of completed tasks into today's Work Journal.
-- [x] **Phase 3 — Live Workspace Integrations & Real DB Persistence:**
-  - PostgreSQL CRUD API routes (`/api/work-logs`, `/api/reminders`) with graceful offline/local-first fallback.
-  - Unified frontend `useAuth` onto Auth.js (`/api/auth/session`); removed dead Supabase calls and forced fake demo seeds.
-  - Live Notion & Jira Cloud REST dispatchers (`server/src/services/integrations/`).
-  - Multi-tenant Slack OAuth (`server/src/routes/slackOAuth.ts` + `chat.postMessage` + channel picker in Settings, with optional manual webhook fallback).
-  - **Token Security Hardening:** AES-256-GCM at-rest encryption (`server/src/utils/tokenCrypto.ts`) for `integration_connections.accessToken` / `refreshToken`, length-safe HMAC OAuth state verification, and production session enforcement on OAuth connect.
-- [x] **Phase 4 — Audio & Voice Note Braindump:**
-  - `useVoiceDictation` (`MediaRecorder` → `POST /api/capture/transcribe` via Gemini 2.5 Flash multimodal audio, with automatic Web Speech API fallback) + standup format presets.
-  - *Remaining polish on Phase 4:* Enforce 60s recording cap/indicator and optional 1-click "Record → Auto-Compile Standup" flow.
+### Completed (Live on `https://sekh.app` & `https://api.sekh.app`)
+- [x] **Foundation:** Local-first autosave (`useAutosaveDraft`), TanStack Query, Express + Drizzle PostgreSQL schema (`users`, `accounts`, `sessions`, `verification_tokens`, `work_logs`, `reminders`, `integration_connections`), switchable AI Strategy Pattern, Auth.js middleware.
+- [x] **Phase 1 — Proof-of-Work Journal:** Chronological timeline, grouping, search, inline editing, `.md`/`.json` export/import, initial review generator.
+- [x] **Phase 2 — Interactive Reminders & Auto Roll-In:** Filters, edit modal, deduplication (`dedupeReminders`), auto roll-in of completed tasks into Today's Journal.
+- [x] **Phase 3 — Live Integrations & DB Persistence:** PostgreSQL CRUD routes, Auth.js session unification, Notion/Jira/Slack dispatchers, AES-256-GCM token encryption, HMAC CSRF OAuth state.
+- [x] **Phase 4 — Voice Note Braindump:** `MediaRecorder` → Gemini multimodal transcription (+ Web Speech API fallback), 2-minute (`120s`) cap, pause/resume, Auto-compile, **real Web Audio `AnalyserNode` mic-reactive waveform** (flattens in silence).
+- [x] **Phase 5A & 5B — Multi-Tenant OAuth Suite:** 1-click encrypted OAuth for **Slack**, **Notion**, **Jira Cloud** (auto refresh rotation), and **Google Calendar** (`calendar.events` push from Reminders & Capture). All 4 verified `true` on `https://api.sekh.app/api/integrations/status`.
+- [x] **Phase 5C — SEKH v2.1 Redesign & UX Polish:**
+  - Warm Ivory light / Matte Charcoal dark tokens, `Plus Jakarta Sans`, brand assets in `public/`, `236px` desktop sidebar + mobile bottom bar, `⌘K` search, `V`/`N` hotkeys, open Home canvas with flat matte journal-page checkmark SVG.
+  - Pure-JSX `MarkdownDocument` renderer (no raw `###`/`**`), 100% client-side exports (**Vector PDF**, **Word `.doc`**, **Markdown `.md`**, **JSON**).
+  - Flexible **Reporting Window** picker (`DateRangePicker.tsx`, `calendarDate.ts` with `Temporal.PlainDate` + UTC fallback): defaults to **Last 7 days**, supports quick ranges (`3d/7d/14d/30d/3m/6m`), rolling `Last N days`, entry-dot calendar, 1-click **Reset**, backend `startDate`/`endDate`/`rangeLabel` support.
+  - Capture/QuickVoice **Reset** button & `resetDispatchStatuses`, persistent **`Pushed to Reminders`** confirmation + per-item *Saved* badges + instant sidebar counts, mobile Calendar button visible on `ReminderItem`.
+  - **Instant-paint Auth & 3-stage guest funnel:** Welcome modal (once/session, inline Google/GitHub buttons, dismissible) → 10-min active nudge (repeats every 15 active min) → 3-hour active gate (with PDF/MD export).
+  - Calm dismissible **`InlineNotice`** + **`toFriendlyError`** replacing loud red slabs and raw developer messages across all screens.
+- [x] **Phase 5D — Production Deployment, Legal Pages & Verification:**
+  - Deployed frontend on **Vercel** (`https://sekh.app`) and backend + Postgres on **Heroku** (`https://api.sekh.app`, Basic dyno + ACM SSL) with Google, GitHub, and Resend (`mail.sekh.app`) Auth.js live.
+  - Verified domain ownership for `sekh.app` in **Google Search Console**; Google Branding verified & app published.
+  - Shipped public unauthenticated **`/privacy`** and **`/terms`** (`src/pages/Privacy.tsx`, `src/pages/Terms.tsx`) covering **Nigeria NDPA 2023 + GAID 2025**, **Google API Limited Use** (`calendar.events`, zero AI training), **EU/UK GDPR**, and **US CCPA/CPRA** using `usesekh.app@gmail.com`. Linked on Home, Auth, Settings, and Sign-In modal.
+  - Confirmed **no CASA security assessment required** (only `calendar.events` sensitive scope, zero restricted scopes). Submitted Google Sensitive Scope verification (justification + demo video).
+  - Updated `README.md` (`08dfa00`) for SEKH v2.1 and production setup.
 
-- [x] **Phase 5A — Multi-Tenant Notion & Jira Cloud OAuth + Clean 1-Click Settings:**
-  - Shared HMAC CSRF state utility (`server/src/utils/oauthState.ts`) used across Slack, Notion, and Jira.
-  - Notion Public Integration OAuth (`server/src/routes/notionOAuth.ts`: `/connect`, `/callback`, `/connection`, `/databases`, `/database`, `/disconnect`, encrypted per-user token storage, auto-selected database).
-  - Jira Cloud (Atlassian 3LO) OAuth (`server/src/routes/jiraOAuth.ts`: `/connect`, `/callback` with `offline_access` automatic refresh token rotation, site/project picker, OAuth Bearer `pushToJira`).
-  - Clean 1-click Settings UI across Slack, Notion, and Jira (all manual API token/webhook forms removed from Settings; zero client-side secrets in `localStorage`).
+---
 
-- [x] **Phase 5B — Multi-Tenant Google Calendar OAuth (Push Reminders → Calendar) + Voice Polish:**
-  - Google Calendar OAuth (`server/src/routes/googleCalendarOAuth.ts`: `/connect`, `/callback` with `calendar.events` scope, encrypted `access_token` + `refresh_token` rotation in `integration_connections`, `/connection`, `/disconnect`).
-  - Google Calendar event dispatcher (`server/src/services/integrations/googleCalendar.ts` + `POST /api/integrations/google-calendar/push` supporting single reminder or batch extracted next steps).
-  - 1-click "Connect Google Calendar" in Settings + 1-click Calendar push buttons on `ReminderItem` and `ExtractedTodoList`.
-  - Phase 4 Voice Polish: 60-second recording cap (`MAX_VOICE_SECONDS = 60`), live `0:14 / 1:00` countdown + progress bar, and optional 1-click **Auto-compile** toggle.
+### Next Up — Phase 6: Billing & Monetization (Free vs. Pro — BEFORE Broad Public Launch)
+*Founder explicitly plans to add billing before pushing SEKH out to general external users.*
 
-- [x] **Phase 5C (Frontend Redesign & SEKH Brand Implementation):**
-  - Unified brand identity to **SEKH** (*"Your work. Documented."*) with geometric `S` monogram mark (`public/sekh-mark.svg`, `SekhLogo.tsx`) and full design system documented in `.stitch/DESIGN.md`.
-  - Complete light (`#F8F8F5` / `#14583D`) & dark (`#151917` / `#6CC48E`) semantic token architecture (`src/index.css`, `ThemeProvider` with FOUC prevention & cross-tab sync) and `Plus Jakarta Sans` + `Inter` typography.
-  - Rebuilt responsive shell (`Layout.tsx`): compact `228px` desktop left sidebar (`Home`, `Journal`, `Reports`, `Reminders`, `Settings`), top search (`⌘K`) + global `QuickVoiceSheet`, and mobile bottom navigation.
-  - Rebuilt all screens: `HomeOverview.tsx`, dual equal-prominence Voice (pause/resume + waveform + 60s timer) & Write `Capture.tsx` with independent Save Note vs. Compile Standup, split-layout `/auth` (`Auth.tsx`: 1-click OAuth + passwordless email), `Journal` (`Home.tsx`: date rail, search, date filter, entry detail modal, inline edit, confirmed delete), `Reminders.tsx`, dedicated 5-format evidence-grounded `Reports.tsx`, and structured `Settings.tsx` (Account, Appearance, 4 OAuth integrations: Notion, Jira Cloud, Google Calendar, Slack, and Data & Export).
-  - Removed legacy `AuthGate.tsx`, `src/lib/supabase.ts`, and unused modal/timeline components; verified desktop (`1440×900`) and mobile (`390×844`) across Light & Dark themes.
+#### Payment Rails Decision (Nigeria + Global)
+- **DO NOT use Lemon Squeezy** — acquired by Stripe, closed new sign-ups, and shutting down all payment/subscription processing by **March 31, 2027**.
+- **Recommended path (pending founder final confirm):**
+  - **Paystack** for Nigeria / Africa **NGN** subscriptions (local cards, bank transfers, USSD; fast live launch).
+  - **Paddle** (Merchant of Record) for **global USD / EUR / GBP** subscriptions (handles EU VAT & US sales tax automatically; ~5% + `$0.50`). *(Alternative later: US LLC / UK Ltd + native Stripe or Polar.sh once revenue justifies filing costs.)*
 
-### Next Up — Phase 5D: Live Backend Dogfooding & Production Deployment
-- [ ] **Phase 5D — Live Backend Dogfooding & Production Deployment:**
-  - Boot client (`:5173`) + server (`:5000`) against live Postgres (`db:push`), Gemini API key, and OAuth credentials (Google, Slack, Notion, Jira Cloud, Google Calendar); deploy to production (Vercel + Render/Railway + managed Postgres).
+#### Proposed Free vs. Pro Split (to confirm with founder before coding)
+| Feature | Free (`$0` / `₦0`) | Pro (`$9/mo` or `$79/yr` · `₦6,000–₦7,500/mo` NG) |
+| --- | --- | --- |
+| Manual Text Notes & Journal History | Unlimited | Unlimited |
+| Local-First Autosave & `.md` / JSON Export | Always Free | Always Free |
+| AI Voice Transcriptions & Standup Compiles | **15 / month** | **300 / month** (fair-use cap) |
+| Reminders & Auto Roll-In | Unlimited | Unlimited |
+| Reports — Window Size | Up to **14 days** | **Unlimited** (30d, 3m, 6m, 1y, custom) |
+| Reports — Formats | *Standup summary*, *Activity overview* | All 5 (+ *Performance review*, *Promotion packet*, *Resume achievements*) |
+| Export Formats | Markdown & JSON | Adds **Vector PDF** & **Word (`.doc`)** |
+| Workspace Integrations (OAuth) | **1 active** | **All 4 simultaneously** |
+
+#### Phase 6 Engineering Checklist (Server-Side Enforcement Required)
+- [ ] Add `subscriptions` (or `plan`, `planStatus`, `provider`, `providerCustomerId`, `currentPeriodEnd`) + persistent `ai_usage_events` table in `server/src/db/schema.ts` (replaces in-memory `express-rate-limit` so dyno restarts don't wipe quotas).
+- [ ] Wire signed Paystack webhook (`x-paystack-signature` HMAC-SHA512) and/or Paddle webhook to sync subscription state.
+- [ ] Lock `/api/work-logs/generate-review` server-side: **query signed-in user's logs from Postgres** (stop trusting `req.body.logs` for paid checks), enforce `spanDays <= 14` & allowed formats for Free users (`402`/`403` `UPGRADE_REQUIRED`).
+- [ ] Enforce monthly AI counters on `/api/capture` and `/api/capture/transcribe` before invoking Gemini.
+- [ ] Add clean localized Pricing / Upgrade modal (Monthly/Annual, NGN/USD), subtle lock indicators on Pro Report options, **Manage Subscription** row, and self-serve **Delete Account** button in `Settings.tsx` (automates NDPA/GDPR/Google deletion compliance).
+
+---
+
+### Next Up — Phase 7: Executive Stage, Startup Credits, Distribution & Ops Hygiene
+- [ ] **Ops & Legal Hygiene:**
+  - [ ] Switch production Gemini API key to a **billed (non-training) tier** via Cloud Billing Account before onboarding external users (note: Google AI Pro consumer plan gives **`$10/mo`** developer credits via `developers.google.com/program`, NOT `$300`; the `$300` GCP trial generally does NOT cover standalone AI Studio keys).
+  - [ ] Await Google `calendar.events` Sensitive Scope approval email at `usesekh.app@gmail.com`. *(Also verify sender/support email in Google Branding shows `usesekh.app@gmail.com` instead of personal Gmail if desired.)*
+  - [ ] Check **Heroku → Resources** and remove the unused empty Postgres add-on (`postgresql-concave-03422`, 0 tables) if both DBs are still attached.
+  - [ ] Optionally update local git remote: `git remote set-url origin https://github.com/Denis-pyth/Sekh.git`.
+  - [ ] Add a Billing & Refund section to `/terms` when payments go live; keep vendor DPAs archived for NDPA 2023 / GAID 2025.
+- [ ] **Startup AI & Cloud Credits (No VC Required for Entry Tiers):**
+  - [ ] **Google for Startups Cloud (Start Tier):** `$2,000` GCP/Gemini/Vertex credits + 12 mo free Google Workspace Business Plus (`hello@sekh.app` / `privacy@sekh.app`) — open to Nigerian startups (`startup.google.com/programs/cloud`).
+  - [ ] **Microsoft for Startups Founders Hub:** Up to `$150k` Azure + Azure OpenAI credits (plugs into `OpenAICompatibleProvider`), no investor referral needed.
+  - [ ] **AWS Activate Founders Tier:** `$1,000–$5,000` credits for self-funded startups with live site.
+  - [ ] **Vercel for Startups & Notion for Startups:** Free Pro/Business months for scaling.
+- [ ] **Grants & Accelerators (Nigeria / Africa / Global):**
+  - [ ] **Tony Elumelu Foundation (TEF):** `$5,000` equity-free seed capital (opens ~**January 1** via TEFConnect).
+  - [ ] **Nigeria Student Venture Capital Grant (S-VCG):** Up to `₦50M` equity-free milestone grant (check eligibility if 300L+ STEMMS student).
+  - [ ] **Google for Startups Accelerator: Africa**, **Google Africa Applied AI Lab**, **Antler Lagos** (~`$100k` solo-founder friendly), **Y Combinator** (`$500k` standard deal).
+- [ ] **Distribution & Marketplaces (Post-Billing):**
+  - [ ] Submit SEKH to **Slack App Directory**, **Notion Integration Gallery** (+ free "Annual Proof-of-Work Brag Doc" template funnel), **Atlassian Marketplace**, and **Google Workspace Marketplace**.
+  - [ ] Launch sequence: 25–50 closed beta users → **BetaList** → **Show HN** → **Product Hunt** → 30s vertical demo reels (messy voice note → Promotion Packet PDF) → career-coach / LinkedIn creator affiliates (20–30% share) targeting Q4/Q1/mid-year review seasons. *(If using AppSumo later, cap monthly AI credits on LTDs to protect API margins.)*
