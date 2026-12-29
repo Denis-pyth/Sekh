@@ -14,6 +14,8 @@ import { ModalDialog } from './ModalDialog';
 import { InlineNotice } from './InlineNotice';
 import { useVoiceDictation } from '../features/capture/hooks/useVoiceDictation';
 import { useWorkJournal } from '../features/journal/useWorkJournal';
+import { useAuth } from '../hooks/useAuth';
+import { useBilling } from '../hooks/useBilling';
 import { DATA_SYNCED_EVENT } from '../lib/guestSync';
 
 interface QuickVoiceSheetProps {
@@ -26,6 +28,15 @@ const DRAFT_STORAGE_KEY = 'sous_work_capture_draft';
 export function QuickVoiceSheet({ isOpen, onClose }: QuickVoiceSheetProps) {
   const navigate = useNavigate();
   const { addLog } = useWorkJournal();
+  const { isAuthenticated } = useAuth();
+  const {
+    status: billingStatus,
+    isPro,
+    maxVoiceSeconds,
+    capturesRemainingToday,
+    capturesRemainingThisWeek,
+    openUpgradeModal,
+  } = useBilling();
   const [transcript, setTranscript] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
 
@@ -41,6 +52,7 @@ export function QuickVoiceSheet({ isOpen, onClose }: QuickVoiceSheetProps) {
     maxSeconds,
     voiceError,
     voiceRequiresAuth,
+    voiceRequiresUpgrade,
     canPause,
     audioLevels,
     hasLiveAudioMeter,
@@ -48,7 +60,7 @@ export function QuickVoiceSheet({ isOpen, onClose }: QuickVoiceSheetProps) {
     togglePause,
     resetVoice,
     clearVoiceError,
-  } = useVoiceDictation(handleTranscript);
+  } = useVoiceDictation(handleTranscript, maxVoiceSeconds);
 
   const handleReset = () => {
     resetVoice();
@@ -120,7 +132,11 @@ export function QuickVoiceSheet({ isOpen, onClose }: QuickVoiceSheetProps) {
       isOpen={isOpen}
       onClose={handleClose}
       title="Quick Voice"
-      description={`${Math.round(maxSeconds / 60)}m cap`}
+      description={
+        isPro
+          ? `${Math.round(maxSeconds / 60)}m Pro cap`
+          : `${Math.round(maxSeconds / 60)}m cap · 5m on Pro`
+      }
       maxWidthClass="max-w-sm"
     >
       <div className="flex flex-col items-center text-center space-y-6 py-2">
@@ -211,6 +227,41 @@ export function QuickVoiceSheet({ isOpen, onClose }: QuickVoiceSheetProps) {
                   : 'Tap to start recording'}
               </p>
 
+              <p className="sekh-tabular text-[11.5px] text-ink-muted">
+                {!isAuthenticated ? (
+                  <>
+                    {capturesRemainingToday} of {billingStatus.usage.aiCapturesDailyLimit} free
+                    guest {capturesRemainingToday === 1 ? 'try' : 'tries'} left ·{' '}
+                    <Link
+                      to="/auth"
+                      onClick={handleClose}
+                      className="text-accent font-medium hover:underline"
+                    >
+                      Sign in for 2/day
+                    </Link>
+                  </>
+                ) : isPro ? (
+                  <>
+                    Pro · {capturesRemainingToday} left today · {capturesRemainingThisWeek} this
+                    week
+                  </>
+                ) : (
+                  <>
+                    {capturesRemainingToday} left today · {capturesRemainingThisWeek} this week ·{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClose();
+                        openUpgradeModal({ feature: 'voice_cap' });
+                      }}
+                      className="text-accent font-medium hover:underline cursor-pointer"
+                    >
+                      5m on Pro
+                    </button>
+                  </>
+                )}
+              </p>
+
               {canReset && !transcript && (
                 <button
                   type="button"
@@ -225,16 +276,28 @@ export function QuickVoiceSheet({ isOpen, onClose }: QuickVoiceSheetProps) {
           </>
         )}
 
-        {/* Error notice with 429 Sign-in CTA */}
+        {/* Error notice with Sign-in or Upgrade CTA */}
         {voiceError && (
           <InlineNotice
             tone="error"
             className="w-full text-left"
             message={voiceError}
             onDismiss={clearVoiceError}
-            autoDismissMs={voiceRequiresAuth ? 0 : 9000}
+            autoDismissMs={voiceRequiresAuth || voiceRequiresUpgrade ? 0 : 9000}
             action={
-              voiceRequiresAuth ? (
+              voiceRequiresUpgrade ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reason = voiceError;
+                    handleClose();
+                    openUpgradeModal({ reason, feature: 'ai_captures' });
+                  }}
+                  className="text-[12px] font-semibold text-accent hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Upgrade to Pro →
+                </button>
+              ) : voiceRequiresAuth ? (
                 <Link
                   to="/auth"
                   onClick={handleClose}

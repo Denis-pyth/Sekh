@@ -1,15 +1,27 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { db } from './db/index.js';
+import { workLogs } from './db/schema.js';
 import { getAIProvider } from './services/ai/index.js';
 import { pushToNotion } from './services/integrations/notion.js';
 import { pushToJira } from './services/integrations/jira.js';
 import { pushToSlack } from './services/integrations/slack.js';
 import { pushToGoogleCalendar } from './services/integrations/googleCalendar.js';
 import { createAuthMiddleware, getConfiguredAuthProviders } from './auth.js';
-import { createAiRateLimit } from './middleware/aiRateLimit.js';
+import { createAiRateLimit, type RequestWithAiQuota } from './middleware/aiRateLimit.js';
 import workLogsRouter from './routes/workLogs.js';
 import remindersRouter from './routes/reminders.js';
+import { billingRouter, billingWebhookRouter } from './routes/billing.js';
+import accountRouter from './routes/account.js';
+import {
+  checkAiQuota,
+  diffIsoDaysInclusive,
+  getPlanLimits,
+  getUserEntitlement,
+  resolveProviderForCurrency,
+} from './services/billing/index.js';
 import slackOAuthRouter, {
   getUserSlackConnection,
   type SlackConnectionMetadata,
@@ -26,12 +38,23 @@ import googleCalendarOAuthRouter, {
   getValidGoogleCalendarConnection,
   type GoogleCalendarConnectionMetadata,
 } from './routes/googleCalendarOAuth.js';
-import { resolveActiveUserId, UnauthorizedSessionError } from './middleware/userContext.js';
-import type { CaptureRequest, CaptureResponse, TranscribeAudioRequest } from './contracts/index.js';
+import {
+  isDatabaseConnectionError,
+  optionalSessionUserId,
+  resolveActiveUserId,
+  UnauthorizedSessionError,
+} from './middleware/userContext.js';
+import type {
+  CaptureRequest,
+  CaptureResponse,
+  ReviewFormat,
+  TranscribeAudioRequest,
+  WorkLogDTO,
+} from './contracts/index.js';
 
 dotenv.config();
 
-const MAX_AUDIO_BASE64_LENGTH = 12 * 1024 * 1024; // ~9 MB raw audio (2-min compressed cap)
+const MAX_AUDIO_BASE64_LENGTH = 18 * 1024 * 1024; // ~13.5 MB raw audio (supports up to 5-min Pro recordings across all browsers)
 
 const app = express();
 app.set('trust proxy', 1);
@@ -49,17 +72,20 @@ app.use(cors({
   credentials: true,
 }));
 
-// Auth.js routes must be mounted before body-parser json middleware for raw stream handling
+// Auth.js & Billing webhooks must be mounted BEFORE express.json() for raw body stream handling
 app.use('/api/auth', createAuthMiddleware());
+app.use('/api/billing/webhooks', billingWebhookRouter);
 
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '22mb' }));
 
-// Health Check & active AI provider info
+// Health Check & active AI/Billing provider info
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
     activeProvider: process.env.AI_PROVIDER || 'gemini',
     activeModel: process.env.AI_MODEL || 'gemini-3.5-flash-lite',
+    billingGlobalProvider: resolveProviderForCurrency('USD').id,
+    billingNgnProvider: resolveProviderForCurrency('NGN').id,
     dbConfigured: Boolean(process.env.DATABASE_URL),
     timestamp: new Date().toISOString(),
   });
@@ -125,9 +151,11 @@ app.get('/api/auth-meta/providers', (_req, res) => {
   res.json(getConfiguredAuthProviders());
 });
 
-// Persistent CRUD routes (PostgreSQL via Drizzle; 401 in prod without session, 503 when DB offline)
+// Persistent CRUD, Billing & Account routes
 app.use('/api/work-logs', workLogsRouter);
 app.use('/api/reminders', remindersRouter);
+app.use('/api/billing', billingRouter);
+app.use('/api/account', accountRouter);
 
 // Work Capture & Standup Transformation
 app.post('/api/capture', ...createAiRateLimit('capture'), async (req, res) => {
@@ -141,6 +169,8 @@ app.post('/api/capture', ...createAiRateLimit('capture'), async (req, res) => {
     // Initialize the configured AI provider (Gemini, OpenAI, Groq, DeepSeek, etc.)
     const provider = getAIProvider();
     const result = await provider.processBraindump(rawText.trim(), format);
+
+    await (req as RequestWithAiQuota).commitAiUsage?.();
 
     const response: CaptureResponse = {
       ...result,
@@ -165,7 +195,7 @@ app.post('/api/capture/transcribe', ...createAiRateLimit('transcribe'), async (r
     }
     if (audioBase64.length > MAX_AUDIO_BASE64_LENGTH) {
       return res.status(413).json({
-        error: 'Recording is too large. Please keep voice notes under 2 minutes.',
+        error: 'Recording is too large. Please keep voice notes within your plan recording cap (up to 5 minutes on Pro).',
       });
     }
 
@@ -178,6 +208,7 @@ app.post('/api/capture/transcribe', ...createAiRateLimit('transcribe'), async (r
     }
 
     const transcript = await provider.transcribeAudio(audioBase64, mimeType || 'audio/webm');
+    await (req as RequestWithAiQuota).commitAiUsage?.();
     res.json({ transcript });
   } catch (err: unknown) {
     const rawMessage = err instanceof Error ? err.message : 'Failed to transcribe voice note';
@@ -187,34 +218,151 @@ app.post('/api/capture/transcribe', ...createAiRateLimit('transcribe'), async (r
   }
 });
 
-// Flexible Reporting Window Appraisal & Brag Sheet Generator
-app.post('/api/work-logs/generate-review', ...createAiRateLimit('report'), async (req, res) => {
+// Flexible Reporting Window Appraisal & Brag Sheet Generator (Server-Enforced Entitlements)
+app.post('/api/work-logs/generate-review', async (req, res) => {
   try {
     const {
       timeframe = '1_week',
-      format = 'executive_appraisal',
-      logs = [],
+      format = 'standup_summary',
+      logs: clientLogs = [],
       startDate,
       endDate,
       rangeLabel,
-    } = req.body;
+    } = req.body as {
+      timeframe?: any;
+      format?: ReviewFormat;
+      logs?: Partial<WorkLogDTO>[];
+      startDate?: string;
+      endDate?: string;
+      rangeLabel?: string;
+    };
 
+    const userId = await optionalSessionUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        error: 'Sign in free to generate AI reports (4 free reports/month + cloud sync).',
+        code: 'GUEST_REPORT_REQUIRES_AUTH',
+        requiresAuth: true,
+      });
+    }
+
+    const entitlement = await getUserEntitlement(userId);
+    const limits = getPlanLimits(entitlement.tier);
+
+    // 1. Validate format entitlement server-side
+    const requestedFormat: ReviewFormat = format || 'standup_summary';
+    if (!limits.allowedReportFormats.includes(requestedFormat)) {
+      return res.status(402).json({
+        error:
+          'Performance reviews, Promotion packets, and Resume achievements are included in SEKH Pro.',
+        code: 'UPGRADE_REQUIRED',
+        feature: 'report_format',
+        requiresUpgrade: true,
+      });
+    }
+
+    // 2. Validate reporting window span server-side (default to last 7 days if omitted)
     const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-    const safeStart =
-      typeof startDate === 'string' && isoDateRegex.test(startDate) ? startDate : undefined;
-    const safeEnd =
-      typeof endDate === 'string' && isoDateRegex.test(endDate) ? endDate : undefined;
+    const todayIso = new Date().toISOString().split('T')[0];
+    const sevenDaysAgoIso = new Date(Date.now() - 6 * 86_400_000).toISOString().split('T')[0];
+
+    let safeStart =
+      typeof startDate === 'string' && isoDateRegex.test(startDate) ? startDate : sevenDaysAgoIso;
+    let safeEnd =
+      typeof endDate === 'string' && isoDateRegex.test(endDate) ? endDate : todayIso;
+    if (safeStart > safeEnd) {
+      [safeStart, safeEnd] = [safeEnd, safeStart];
+    }
+
+    const spanDays = diffIsoDaysInclusive(safeStart, safeEnd);
+    if (limits.maxReportWindowDays !== null && spanDays > limits.maxReportWindowDays) {
+      return res.status(402).json({
+        error: `Free reports cover up to ${limits.maxReportWindowDays} days. Upgrade to Pro for 3-month, 6-month, 1-year, and custom reporting windows.`,
+        code: 'UPGRADE_REQUIRED',
+        feature: 'report_window',
+        requiresUpgrade: true,
+      });
+    }
+
+    // 3. Enforce persistent monthly AI report quota before invoking Gemini
+    const quota = await checkAiQuota({
+      userId,
+      tier: entitlement.tier,
+      guestIp: req.ip,
+      kind: 'report',
+    });
+    if (!quota.allowed) {
+      return res.status(quota.status).json({
+        error: quota.error,
+        code: quota.code,
+        requiresAuth: Boolean(quota.requiresAuth),
+        requiresUpgrade: Boolean(quota.requiresUpgrade),
+        feature: quota.feature,
+        used: quota.used,
+        limit: quota.limit,
+      });
+    }
+
+    // 4. Query signed-in user's authoritative logs from Postgres strictly within [safeStart, safeEnd]
+    let authoritativeLogs: Partial<WorkLogDTO>[] = [];
+    try {
+      const dbRows = await db
+        .select()
+        .from(workLogs)
+        .where(
+          and(
+            eq(workLogs.userId, userId),
+            gte(workLogs.logDate, safeStart),
+            lte(workLogs.logDate, safeEnd)
+          )
+        )
+        .orderBy(desc(workLogs.logDate), desc(workLogs.createdAt));
+
+      authoritativeLogs = dbRows.map((row) => ({
+        id: row.id,
+        userId: row.userId,
+        logDate: typeof row.logDate === 'string' ? row.logDate : String(row.logDate),
+        rawText: row.rawText,
+        statusUpdate: row.statusUpdate,
+        accomplishments: Array.isArray(row.accomplishments) ? row.accomplishments : [],
+        blockers: Array.isArray(row.blockers) ? row.blockers : [],
+        nextSteps: Array.isArray(row.nextSteps) ? row.nextSteps : [],
+        source: row.source === 'voice' ? 'voice' : 'text',
+        isCompiled: row.isCompiled ?? true,
+      }));
+    } catch (dbErr) {
+      if (!isDatabaseConnectionError(dbErr)) {
+        throw dbErr;
+      }
+    }
+
+    // Graceful bridge if DB is offline in local dev or initial guest sync hasn't landed yet,
+    // strictly filtered to [safeStart, safeEnd] so date limits can never be bypassed.
+    if (authoritativeLogs.length === 0 && Array.isArray(clientLogs) && clientLogs.length > 0) {
+      authoritativeLogs = clientLogs
+        .filter(
+          (l) =>
+            typeof l?.logDate === 'string' &&
+            isoDateRegex.test(l.logDate) &&
+            l.logDate >= safeStart &&
+            l.logDate <= safeEnd
+        )
+        .slice(0, limits.maxReportWindowDays ? limits.maxReportWindowDays * 10 : 1000);
+    }
+
     const safeLabel =
       typeof rangeLabel === 'string' && rangeLabel.trim()
         ? rangeLabel.trim().slice(0, 100)
         : undefined;
 
     const provider = getAIProvider();
-    const review = await provider.generateReview(logs, timeframe, format, {
+    const review = await provider.generateReview(authoritativeLogs, timeframe, requestedFormat, {
       startDate: safeStart,
       endDate: safeEnd,
       rangeLabel: safeLabel,
     });
+
+    await quota.commit();
 
     res.json(review);
   } catch (err: unknown) {

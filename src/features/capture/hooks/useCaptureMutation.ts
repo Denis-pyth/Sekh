@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { toFriendlyError } from '../../../lib/friendlyError';
+import { emitBillingUpdated } from '../../../hooks/useBilling';
 import type { CaptureRequest, CaptureResponse, StandupFormat } from '../../../types/contracts';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -12,12 +13,17 @@ export interface CaptureMutationInput {
 export class CaptureError extends Error {
   status?: number;
   requiresAuth?: boolean;
+  requiresUpgrade?: boolean;
 
-  constructor(message: string, options?: { status?: number; requiresAuth?: boolean }) {
+  constructor(
+    message: string,
+    options?: { status?: number; requiresAuth?: boolean; requiresUpgrade?: boolean }
+  ) {
     super(message);
     this.name = 'CaptureError';
     this.status = options?.status;
     this.requiresAuth = options?.requiresAuth;
+    this.requiresUpgrade = options?.requiresUpgrade;
   }
 }
 
@@ -57,12 +63,16 @@ export function useCaptureMutation() {
           ),
           {
             status: response.status,
-            requiresAuth: Boolean(response.status === 429 && errData.requiresAuth),
+            requiresAuth: Boolean(
+              (response.status === 429 || response.status === 401) && errData.requiresAuth
+            ),
+            requiresUpgrade: Boolean(response.status === 402 || errData.requiresUpgrade),
           }
         );
       }
 
       const data: CaptureResponse = await response.json();
+      emitBillingUpdated();
       return data;
     },
   });

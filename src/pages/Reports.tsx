@@ -10,8 +10,11 @@ import {
   AlertCircle,
   ArrowRight,
   RotateCcw,
+  Lock,
 } from 'lucide-react';
 import { useWorkJournal } from '../features/journal/useWorkJournal';
+import { useAuth } from '../hooks/useAuth';
+import { useBilling, emitBillingUpdated } from '../hooks/useBilling';
 import { MarkdownDocument } from '../components/MarkdownDocument';
 import { InlineNotice } from '../components/InlineNotice';
 import {
@@ -181,8 +184,18 @@ function buildGroundedLocalReport(
 
 export function Reports() {
   const { logs } = useWorkJournal();
+  const { isAuthenticated } = useAuth();
+  const {
+    status: billingStatus,
+    isPro,
+    reportsRemainingThisMonth,
+    openUpgradeModal,
+    canUseReportFormat,
+    canUseExport,
+    canUseReportSpan,
+  } = useBilling();
   const [range, setRange] = useState<DateRangeValue>(() => createPresetRange('7d'));
-  const [format, setFormat] = useState<ReviewFormat>('executive_appraisal');
+  const [format, setFormat] = useState<ReviewFormat>('standup_summary');
   const [isGenerating, setIsGenerating] = useState(false);
   const [report, setReport] = useState<GenerateReviewResponse | null>(null);
   const [editedMarkdown, setEditedMarkdown] = useState('');
@@ -191,6 +204,7 @@ export function Reports() {
   const [rateLimitNotice, setRateLimitNotice] = useState<{
     message: string;
     requiresAuth: boolean;
+    requiresUpgrade: boolean;
   } | null>(null);
   const [copied, setCopied] = useState(false);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -198,6 +212,13 @@ export function Reports() {
   const activeFormat = REPORT_FORMATS.find((f) => f.id === format) || REPORT_FORMATS[0];
   const timeframe = mapPresetToTimeframe(range.presetId);
   const spanDays = diffDaysInclusive(range.startDate, range.endDate);
+  const formatLocked = !canUseReportFormat(format);
+  const spanLocked = !canUseReportSpan(spanDays);
+  const isProLocked = formatLocked || spanLocked;
+  const maxFreeDays = billingStatus.limits.maxReportWindowDays;
+  const proLockReason = formatLocked
+    ? `${activeFormat.label} reports are included in SEKH Pro. Upgrade to unlock Performance reviews, Promotion packets, and Resume achievements.`
+    : `Free reports cover up to ${maxFreeDays ?? 30} days. Upgrade to Pro for 3-month, 6-month, 1-year, and custom windows.`;
   const compactRange = formatCompactRange(range.startDate, range.endDate);
   const rangeLabel = formatFullRangeLabel(range.startDate, range.endDate);
   const windowTitlePrefix =
@@ -276,6 +297,14 @@ export function Reports() {
   };
 
   const handleGenerate = async () => {
+    if (isProLocked) {
+      openUpgradeModal({
+        reason: proLockReason,
+        feature: formatLocked ? 'report_format' : 'report_window',
+      });
+      return;
+    }
+
     setIsGenerating(true);
     setUsedLocalFallback(false);
     setRateLimitNotice(null);
@@ -300,17 +329,27 @@ export function Reports() {
         const data: GenerateReviewResponse = await response.json();
         setReport(data);
         setEditedMarkdown(data.fullMarkdown);
+        emitBillingUpdated();
         return;
       }
 
-      if (response && response.status === 429) {
+      if (response && (response.status === 402 || response.status === 401 || response.status === 429)) {
         const errData = await response.json().catch(() => ({}));
-        setRateLimitNotice({
-          message:
-            errData.error ||
-            "You've reached the free guest limit for today. Sign in free to unlock higher limits and cloud sync.",
-          requiresAuth: Boolean(errData.requiresAuth),
-        });
+        const requiresUpgrade = Boolean(response.status === 402 || errData.requiresUpgrade);
+        const requiresAuth = Boolean(response.status === 401 || errData.requiresAuth);
+        const message =
+          errData.error ||
+          (requiresUpgrade
+            ? 'Upgrade to SEKH Pro to unlock 50 reports/month, full career formats, and unlimited date windows.'
+            : 'Sign in free to generate AI reports (4 free reports/month + cloud sync).');
+
+        setRateLimitNotice({ message, requiresAuth, requiresUpgrade });
+
+        // For Pro-only gates, open the upgrade modal instead of pretending an AI Pro dossier was generated
+        if (requiresUpgrade && (errData.feature === 'report_format' || errData.feature === 'report_window')) {
+          openUpgradeModal({ reason: message, feature: errData.feature });
+          return;
+        }
       } else {
         setUsedLocalFallback(true);
       }
@@ -346,6 +385,14 @@ export function Reports() {
   const exportFileStem = `sekh-${format}-${range.startDate}-to-${range.endDate}`;
 
   const handleExportPdf = () => {
+    if (!canUseExport('pdf')) {
+      openUpgradeModal({
+        reason:
+          '1-click Vector PDF and Word (.doc) exports are included in SEKH Pro. Markdown (.md) and Copy are always free.',
+        feature: 'exports',
+      });
+      return;
+    }
     const content = editedMarkdown || report?.fullMarkdown;
     if (!content) return;
     exportAsPdf({
@@ -356,6 +403,14 @@ export function Reports() {
   };
 
   const handleExportWord = () => {
+    if (!canUseExport('word')) {
+      openUpgradeModal({
+        reason:
+          '1-click Vector PDF and Word (.doc) exports are included in SEKH Pro. Markdown (.md) and Copy are always free.',
+        feature: 'exports',
+      });
+      return;
+    }
     const content = editedMarkdown || report?.fullMarkdown;
     if (!content) return;
     exportAsWordDoc({
@@ -385,6 +440,7 @@ export function Reports() {
             value={range}
             onChange={handleRangeChange}
             activeDates={activeDates}
+            maxFreeDays={isPro ? null : maxFreeDays}
           />
 
           {range.presetId !== '7d' && (
@@ -402,13 +458,18 @@ export function Reports() {
           <button
             type="button"
             onClick={handleGenerate}
-            disabled={isGenerating || filteredLogs.length === 0}
+            disabled={isGenerating || (!isProLocked && filteredLogs.length === 0)}
             className="h-9 inline-flex items-center justify-center gap-2 px-4 rounded-[8px] bg-cta-bg hover:bg-accent-hover text-cta-fg text-[13px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             {isGenerating ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 <span>Generating…</span>
+              </>
+            ) : isProLocked ? (
+              <>
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Unlock with Pro</span>
               </>
             ) : (
               <span>Generate</span>
@@ -426,6 +487,7 @@ export function Reports() {
       >
         {REPORT_FORMATS.map((item, idx) => {
           const active = item.id === format;
+          const locked = !canUseReportFormat(item.id);
           return (
             <button
               key={item.id}
@@ -436,14 +498,21 @@ export function Reports() {
               role="tab"
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              onClick={() => setFormat(item.id)}
-              className={`relative pb-3 text-[13.5px] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+              onClick={() => {
+                setFormat(item.id);
+                setReport(null);
+                setRateLimitNotice(null);
+              }}
+              className={`relative pb-3 inline-flex items-center gap-1.5 text-[13.5px] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                 active
                   ? 'text-ink font-semibold after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent'
                   : 'text-ink-muted hover:text-ink font-medium'
               }`}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {locked && (
+                <Lock className="w-3 h-3 text-ink-muted shrink-0" aria-label="Pro format" />
+              )}
             </button>
           );
         })}
@@ -471,7 +540,9 @@ export function Reports() {
 
               <div className="pt-4 border-t border-line-subtle flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[13px] text-ink-muted">
-                  {filteredLogs.length > 0 ? (
+                  {isProLocked ? (
+                    <span className="text-ink-secondary">{proLockReason}</span>
+                  ) : filteredLogs.length > 0 ? (
                     <>
                       Ready to generate from{' '}
                       <span className="sekh-tabular font-medium text-ink">{filteredLogs.length}</span>{' '}
@@ -488,7 +559,17 @@ export function Reports() {
                   )}
                 </p>
 
-                {filteredLogs.length === 0 ? (
+                {isProLocked ? (
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent hover:underline cursor-pointer shrink-0"
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Upgrade to Pro</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                ) : filteredLogs.length === 0 ? (
                   logs.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-4">
                       <button
@@ -573,7 +654,11 @@ export function Reports() {
                     onClick={handleExportWord}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-line bg-surface hover:bg-surface-2 text-[12px] font-medium text-ink transition-colors cursor-pointer"
                   >
-                    <Download className="w-3 h-3 text-ink-muted" aria-hidden="true" />
+                    {canUseExport('word') ? (
+                      <Download className="w-3 h-3 text-ink-muted" aria-hidden="true" />
+                    ) : (
+                      <Lock className="w-3 h-3 text-ink-muted" aria-hidden="true" />
+                    )}
                     <span>.doc</span>
                   </button>
 
@@ -591,7 +676,11 @@ export function Reports() {
                     onClick={handleExportPdf}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-cta-bg hover:bg-accent-hover text-cta-fg text-[12px] font-semibold transition-colors cursor-pointer"
                   >
-                    <Download className="w-3 h-3" aria-hidden="true" />
+                    {canUseExport('pdf') ? (
+                      <Download className="w-3 h-3" aria-hidden="true" />
+                    ) : (
+                      <Lock className="w-3 h-3" aria-hidden="true" />
+                    )}
                     <span>Export PDF</span>
                   </button>
                 </div>
@@ -604,7 +693,20 @@ export function Reports() {
                     message={`${rateLimitNotice.message} Showing an offline summary from your local entries below.`}
                     onDismiss={() => setRateLimitNotice(null)}
                     action={
-                      rateLimitNotice.requiresAuth ? (
+                      rateLimitNotice.requiresUpgrade ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openUpgradeModal({
+                              reason: rateLimitNotice.message,
+                              feature: 'ai_reports',
+                            })
+                          }
+                          className="text-[12px] font-semibold text-accent hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          Upgrade to Pro →
+                        </button>
+                      ) : rateLimitNotice.requiresAuth ? (
                         <Link
                           to="/auth"
                           className="text-[12px] font-semibold text-accent hover:underline whitespace-nowrap"
@@ -675,13 +777,49 @@ export function Reports() {
                 <dt className="text-ink-secondary">Accomplishments</dt>
                 <dd className="sekh-tabular font-medium text-ink">{totalAccomplishments}</dd>
               </div>
-              <div className="flex items-center justify-between py-2.5 last:pb-0">
+              <div className="flex items-center justify-between py-2.5">
                 <dt className="text-ink-secondary">Voice / Text split</dt>
                 <dd className="sekh-tabular font-medium text-ink">
                   {voiceCount} / {textCount}
                 </dd>
               </div>
+              <div className="flex items-center justify-between py-2.5 last:pb-0 gap-3">
+                <dt className="text-ink-secondary">AI reports left</dt>
+                <dd className="sekh-tabular font-medium text-ink text-right">
+                  {!isAuthenticated ? (
+                    <Link to="/auth" className="text-accent font-semibold hover:underline">
+                      Sign in for 4/mo →
+                    </Link>
+                  ) : (
+                    <span>
+                      {reportsRemainingThisMonth} of {billingStatus.usage.aiReportsLimit}{' '}
+                      <span className="text-ink-muted font-normal">this month</span>
+                    </span>
+                  )}
+                </dd>
+              </div>
             </dl>
+
+            {isAuthenticated && !isPro && (
+              <div className="pt-3 border-t border-line-subtle flex items-center justify-between gap-2 text-[12px]">
+                <span className="text-ink-muted">
+                  Free includes up to {maxFreeDays ?? 30}-day windows.
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openUpgradeModal({
+                      reason:
+                        'Upgrade to SEKH Pro for 50 AI reports/month, unlimited date windows (3m, 6m, 1y), and all career report formats.',
+                      feature: 'ai_reports',
+                    })
+                  }
+                  className="font-semibold text-accent hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Unlock Pro →
+                </button>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-line-subtle space-y-2">
               <p className="text-[12px] font-medium text-ink">What&apos;s included</p>

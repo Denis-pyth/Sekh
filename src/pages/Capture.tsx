@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Mic, SquarePen, Sparkles, BookOpen, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Mic, SquarePen, FileText, BookOpen, RotateCcw } from 'lucide-react';
 import { useAutosaveDraft } from '../hooks/useAutosaveDraft';
 import { useCaptureMutation } from '../features/capture/hooks/useCaptureMutation';
 import { useIntegrationDispatch } from '../features/capture/hooks/useIntegrationDispatch';
@@ -353,6 +353,7 @@ export function Capture() {
             onDismissRestored={dismissRestoredNotice}
             error={captureMutation.error?.message}
             errorRequiresAuth={Boolean(captureMutation.error?.requiresAuth)}
+            errorRequiresUpgrade={Boolean(captureMutation.error?.requiresUpgrade)}
             onDismissError={() => captureMutation.reset()}
             resetNonce={resetNonce}
           />
@@ -402,7 +403,7 @@ export function Capture() {
           ) : (
             <div className="rounded-[10px] border border-dashed border-line bg-surface/50 p-6 space-y-3">
               <div className="w-8 h-8 rounded-[8px] bg-surface-2 border border-line flex items-center justify-center text-ink-muted">
-                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <FileText className="w-4 h-4" aria-hidden="true" />
               </div>
               <div className="space-y-1">
                 <h2 className="text-[14px] font-semibold text-ink">Compiled update</h2>

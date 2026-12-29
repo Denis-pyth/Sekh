@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Mic, SquarePen, Plus } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { useBilling } from '../hooks/useBilling';
 import { useWorkJournal } from '../features/journal/useWorkJournal';
 import {
   DATA_SYNCED_EVENT,
@@ -61,6 +62,7 @@ function loadLocalReminders(): Reminder[] {
 export function HomeOverview() {
   const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
+  const { maxVoiceSeconds } = useBilling();
   const { logs, rollCompletedTaskIntoJournal } = useWorkJournal();
   const [reminders, setReminders] = useState<Reminder[]>(() => loadLocalReminders());
   const [addingReminder, setAddingReminder] = useState(false);
@@ -337,11 +339,10 @@ export function HomeOverview() {
                   Record with Voice
                 </span>
                 <span className="block text-[12.5px] text-ink-muted leading-snug mt-0.5">
-                  Up to 2 min · Auto-transcribed
+                  Up to {Math.round(maxVoiceSeconds / 60)} min · Auto-transcribed
                 </span>
               </span>
             </span>
-            <kbd className="sekh-kbd hidden sm:inline-flex shrink-0">V</kbd>
           </button>
 
           <button
@@ -362,7 +363,6 @@ export function HomeOverview() {
                 </span>
               </span>
             </span>
-            <kbd className="sekh-kbd hidden sm:inline-flex shrink-0">N</kbd>
           </button>
         </div>
       </section>

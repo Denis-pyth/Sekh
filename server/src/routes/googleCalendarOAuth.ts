@@ -10,6 +10,7 @@ import {
 } from '../middleware/userContext.js';
 import { encryptToken, decryptToken } from '../utils/tokenCrypto.js';
 import { signOAuthState, verifyOAuthState, getClientOrigin } from '../utils/oauthState.js';
+import { canUserConnectIntegration } from '../services/billing/index.js';
 
 const router = Router();
 
@@ -122,6 +123,10 @@ router.get('/connect', async (req, res) => {
 
   try {
     const userId = await resolveActiveUserId(req, { requireSessionInProd: true });
+    const gate = await canUserConnectIntegration(userId, 'google_calendar');
+    if (!gate.allowed) {
+      return res.redirect(`${cfg.clientOrigin}/settings?gcal=upgrade_required`);
+    }
     const state = signOAuthState({ userId, ts: Date.now() });
 
     const params = new URLSearchParams({
@@ -218,6 +223,13 @@ router.get('/callback', async (req, res) => {
         )
       )
       .limit(1);
+
+    if (existingRows.length === 0) {
+      const gate = await canUserConnectIntegration(verified.userId, 'google_calendar');
+      if (!gate.allowed) {
+        return res.redirect(`${cfg.clientOrigin}/settings?gcal=upgrade_required`);
+      }
+    }
 
     if (existingRows.length > 0) {
       await db

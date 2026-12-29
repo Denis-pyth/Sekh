@@ -10,6 +10,7 @@ import {
 } from '../middleware/userContext.js';
 import { encryptToken, decryptToken } from '../utils/tokenCrypto.js';
 import { signOAuthState, verifyOAuthState, getClientOrigin } from '../utils/oauthState.js';
+import { canUserConnectIntegration } from '../services/billing/index.js';
 
 const router = Router();
 
@@ -73,6 +74,10 @@ router.get('/connect', async (req, res) => {
 
   try {
     const userId = await resolveActiveUserId(req, { requireSessionInProd: true });
+    const gate = await canUserConnectIntegration(userId, 'slack');
+    if (!gate.allowed) {
+      return res.redirect(`${cfg.clientOrigin}/settings?slack=upgrade_required`);
+    }
     const state = signOAuthState({ userId, ts: Date.now() });
 
     const params = new URLSearchParams({
@@ -136,6 +141,12 @@ router.get('/callback', async (req, res) => {
 
     const encryptedAccessToken = encryptToken(data.access_token);
     const existing = await getUserSlackConnection(verified.userId);
+    if (!existing) {
+      const gate = await canUserConnectIntegration(verified.userId, 'slack');
+      if (!gate.allowed) {
+        return res.redirect(`${cfg.clientOrigin}/settings?slack=upgrade_required`);
+      }
+    }
     if (existing) {
       await db
         .update(integrationConnections)

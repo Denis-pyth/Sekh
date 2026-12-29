@@ -142,43 +142,24 @@ Sous/
 
 ---
 
-### Next Up — Phase 6: Billing & Monetization (Free vs. Pro — BEFORE Broad Public Launch)
-*Founder explicitly plans to add billing before pushing SEKH out to general external users.*
-
-#### Payment Rails Decision (Nigeria + Global)
-- **DO NOT use Lemon Squeezy** — acquired by Stripe, closed new sign-ups, and shutting down all payment/subscription processing by **March 31, 2027**.
-- **Recommended path (pending founder final confirm):**
-  - **Paystack** for Nigeria / Africa **NGN** subscriptions (local cards, bank transfers, USSD; fast live launch).
-  - **Paddle** (Merchant of Record) for **global USD / EUR / GBP** subscriptions (handles EU VAT & US sales tax automatically; ~5% + `$0.50`). *(Alternative later: US LLC / UK Ltd + native Stripe or Polar.sh once revenue justifies filing costs.)*
-
-#### Proposed Free vs. Pro Split (to confirm with founder before coding)
-| Feature | Free (`$0` / `₦0`) | Pro (`$9/mo` or `$79/yr` · `₦6,000–₦7,500/mo` NG) |
-| --- | --- | --- |
-| Manual Text Notes & Journal History | Unlimited | Unlimited |
-| Local-First Autosave & `.md` / JSON Export | Always Free | Always Free |
-| AI Voice Transcriptions & Standup Compiles | **15 / month** | **300 / month** (fair-use cap) |
-| Reminders & Auto Roll-In | Unlimited | Unlimited |
-| Reports — Window Size | Up to **14 days** | **Unlimited** (30d, 3m, 6m, 1y, custom) |
-| Reports — Formats | *Standup summary*, *Activity overview* | All 5 (+ *Performance review*, *Promotion packet*, *Resume achievements*) |
-| Export Formats | Markdown & JSON | Adds **Vector PDF** & **Word (`.doc`)** |
-| Workspace Integrations (OAuth) | **1 active** | **All 4 simultaneously** |
-
-#### Phase 6 Engineering Checklist (Server-Side Enforcement Required)
-- [ ] Add `subscriptions` (or `plan`, `planStatus`, `provider`, `providerCustomerId`, `currentPeriodEnd`) + persistent `ai_usage_events` table in `server/src/db/schema.ts` (replaces in-memory `express-rate-limit` so dyno restarts don't wipe quotas).
-- [ ] Wire signed Paystack webhook (`x-paystack-signature` HMAC-SHA512) and/or Paddle webhook to sync subscription state.
-- [ ] Lock `/api/work-logs/generate-review` server-side: **query signed-in user's logs from Postgres** (stop trusting `req.body.logs` for paid checks), enforce `spanDays <= 14` & allowed formats for Free users (`402`/`403` `UPGRADE_REQUIRED`).
-- [ ] Enforce monthly AI counters on `/api/capture` and `/api/capture/transcribe` before invoking Gemini.
-- [ ] Add clean localized Pricing / Upgrade modal (Monthly/Annual, NGN/USD), subtle lock indicators on Pro Report options, **Manage Subscription** row, and self-serve **Delete Account** button in `Settings.tsx` (automates NDPA/GDPR/Google deletion compliance).
+- [x] **Phase 6 — Pluggable Billing & Monetization (Free vs. Pro):**
+  - **Pluggable Strategy Architecture (`server/src/services/billing/`):** Zero hardcoded gateways — `BillingProvider` interface + dynamic `BillingProviderRegistry` (`registry.ts`) routed by env vars (`BILLING_PROVIDER_GLOBAL=polar`, `BILLING_PROVIDER_NGN=paystack`, plus per-currency overrides). Legacy providers remain registered for full backward compatibility on webhooks (`POST /api/billing/webhooks/:provider`) and customer portals (`POST /api/billing/portal` reads `subscription.provider`).
+  - **Dual-Rail Built-In Adapters:** **Polar.sh** (Global USD/GBP/EUR MoR, Standard Webhooks HMAC-SHA256 supporting `polar_whs_` UTF-8 & legacy `whsec_` base64, Customer Portal) + **Paystack** (Nigeria NGN — Pay with Bank Transfer, USSD, OPay, Cards as 30-day/1-year Pro passes with early-renewal day stacking, HMAC-SHA512 webhook + server-side `/api/billing/verify`).
+  - **Provider-Agnostic Postgres Schema (`schema.ts` & `schema.sql`):** Added `subscriptions`, `billing_events` (idempotent `(provider, provider_event_id)` ledger), and `ai_usage_events` (persistent monthly + salted-hash 30-day Guest quotas surviving dyno restarts; voice transcribe + standup compile within 15 min = 1 AI capture credit).
+  - **Server-Side Enforcement:** Guest `2 AI tries / 30 days` (`2m` voice, no AI reports) → Free `2 AI captures/day` (`5/week`, `3m` voice), `4 AI reports/mo` (`<= 30 days`, *Standup summary* & *Activity overview*), Markdown/JSON exports, `1 active integration` → Pro (`$9/mo` / `$79/yr` · `£7` / `£62` · `€8` / `€72` · `₦7,500` / `₦65,000`) `15 AI captures/day` (`75/week`, `5m` voice @ 32 kbps Opus), `50 AI reports/mo` (unlimited windows, all 5 formats), Vector PDF & Word `.doc`, all 4 integrations. `/api/work-logs/generate-review` queries signed-in user's Postgres logs strictly within `[startDate, endDate]`.
+  - **Frontend UX & Compliance:** `BillingProvider` (`useBilling.tsx`), localized `PricingModal.tsx` (Monthly/Annual, USD/GBP/EUR/NGN switcher), Claude-style dual meters (Today / This week / Reports / Integrations) + billing return verification in `Settings.tsx`, live daily/weekly cadence readouts in `Capture.tsx`/`BraindumpEditor.tsx`, `QuickVoiceSheet.tsx`, `Reports.tsx`, `HomeOverview.tsx`, desktop sidebar & mobile header in `Layout.tsx`, clear Free value prop in `Auth.tsx`, quiet Pro locks in `Reports.tsx`, `DateRangePicker.tsx`, `Home.tsx`, self-serve **Delete Account** (`DELETE /api/account` + confirmation modal), and **Paid Plans, Billing & Refunds (7-day refund policy)** in `Terms.tsx`.
+  - *Go-Live Ops Remaining:* Run `npm run db:push` (or `npm run db:init`) on Heroku Postgres, add live `POLAR_*` & `PAYSTACK_*` env vars, and register webhook URLs (`https://api.sekh.app/api/billing/webhooks/polar` & `/paystack`).
 
 ---
 
 ### Next Up — Phase 7: Executive Stage, Startup Credits, Distribution & Ops Hygiene
 - [ ] **Ops & Legal Hygiene:**
+  - [ ] Run `heroku run "cd server && npm run db:init"` (applies new `subscriptions`, `billing_events`, `ai_usage_events` tables idempotently) and set `POLAR_*` / `PAYSTACK_*` config vars once accounts are ready.
   - [ ] Switch production Gemini API key to a **billed (non-training) tier** via Cloud Billing Account before onboarding external users (note: Google AI Pro consumer plan gives **`$10/mo`** developer credits via `developers.google.com/program`, NOT `$300`; the `$300` GCP trial generally does NOT cover standalone AI Studio keys).
   - [ ] Await Google `calendar.events` Sensitive Scope approval email at `usesekh.app@gmail.com`. *(Also verify sender/support email in Google Branding shows `usesekh.app@gmail.com` instead of personal Gmail if desired.)*
   - [ ] Check **Heroku → Resources** and remove the unused empty Postgres add-on (`postgresql-concave-03422`, 0 tables) if both DBs are still attached.
   - [ ] Optionally update local git remote: `git remote set-url origin https://github.com/Denis-pyth/Sekh.git`.
-  - [ ] Add a Billing & Refund section to `/terms` when payments go live; keep vendor DPAs archived for NDPA 2023 / GAID 2025.
+  - [ ] Archive vendor DPAs (Polar, Paystack, Google, Heroku, Vercel, Resend) for NDPA 2023 / GAID 2025.
 - [ ] **Startup AI & Cloud Credits (No VC Required for Entry Tiers):**
   - [ ] **Google for Startups Cloud (Start Tier):** `$2,000` GCP/Gemini/Vertex credits + 12 mo free Google Workspace Business Plus (`hello@sekh.app` / `privacy@sekh.app`) — open to Nigerian startups (`startup.google.com/programs/cloud`).
   - [ ] **Microsoft for Startups Founders Hub:** Up to `$150k` Azure + Azure OpenAI credits (plugs into `OpenAICompatibleProvider`), no investor referral needed.

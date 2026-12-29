@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { SekhLogo } from '../components/SekhLogo';
 
-const EFFECTIVE_DATE = 'December 25, 2026';
+const EFFECTIVE_DATE = 'December 29, 2026';
 const CONTACT_EMAIL = 'usesekh.app@gmail.com';
 
 export function Terms() {
@@ -119,9 +119,9 @@ export function Terms() {
               <li>Attempt to access another user&apos;s data or OAuth tokens.</li>
             </ul>
             <p>
-              We enforce technical usage limits (for example, 2-minute voice caps and daily/hourly
-              AI request limits) and may update limits or introduce paid tiers in the future with
-              clear advance notice.
+              We enforce technical usage limits (for example, plan-based voice recording caps up to
+              5 minutes on Pro and daily, weekly, or monthly AI request limits) and may update
+              limits or pricing with clear advance notice.
             </p>
           </section>
 
@@ -141,13 +141,60 @@ export function Terms() {
             </p>
           </section>
 
-          <section className="space-y-3">
+          <section id="billing" className="space-y-3 scroll-mt-20">
             <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-ink">
-              7. Data Portability &amp; Termination
+              7. Paid Plans, Billing &amp; Refunds
             </h2>
             <p>
-              You may export your Work Journal and reports anytime as PDF, Word (`.doc`), Markdown,
-              or JSON. You may stop using SEKH or request account deletion anytime by emailing{' '}
+              SEKH offers a Free plan and a paid <strong className="text-ink font-medium">SEKH Pro</strong>{' '}
+              plan with higher monthly AI limits, full career report formats, unlimited reporting
+              windows, PDF/Word exports, and multi-integration sync. Current pricing and plan limits
+              are displayed inside SEKH before purchase.
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                <strong className="text-ink font-medium">Payment processing:</strong> Payments are
+                processed securely by authorized third-party payment providers and Merchants of
+                Record (such as Polar.sh for global USD, GBP, and EUR purchases, and Paystack for
+                Nigerian Naira purchases). SEKH never stores your full payment card numbers.
+              </li>
+              <li>
+                <strong className="text-ink font-medium">Subscriptions &amp; fixed-term passes:</strong>{' '}
+                Recurring Pro subscriptions renew automatically unless cancelled before the next
+                billing date via Settings or your billing portal. Local bank-transfer passes (such
+                as 30-day or 1-year NGN passes) do not auto-debit; Pro features remain active until
+                the pass expires.
+              </li>
+              <li>
+                <strong className="text-ink font-medium">Cancellation:</strong> You may cancel a
+                recurring subscription at any time. You retain Pro access until the end of your
+                already-paid billing period, after which your account reverts cleanly to Free while
+                preserving all your Work Journal entries and Reminders.
+              </li>
+              <li>
+                <strong className="text-ink font-medium">7-day refund policy:</strong> If you are
+                unsatisfied with SEKH Pro or were charged in error, email{' '}
+                <a href={`mailto:${CONTACT_EMAIL}`} className="text-accent underline">
+                  {CONTACT_EMAIL}
+                </a>{' '}
+                within <strong className="text-ink font-medium">7 days</strong> of your initial
+                purchase or renewal for a prompt refund.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-ink">
+              8. Data Portability &amp; Termination
+            </h2>
+            <p>
+              You may export your Work Journal and reports anytime as Markdown or JSON (and as PDF
+              or Word <code>.doc</code> on Pro). You may delete your account and all associated
+              cloud data directly from{' '}
+              <Link to="/settings" className="text-accent underline">
+                Settings
+              </Link>{' '}
+              or by emailing{' '}
               <a href={`mailto:${CONTACT_EMAIL}`} className="text-accent underline">
                 {CONTACT_EMAIL}
               </a>
@@ -157,7 +204,7 @@ export function Terms() {
 
           <section className="space-y-3">
             <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-ink">
-              8. Disclaimers &amp; Limitation of Liability
+              9. Disclaimers &amp; Limitation of Liability
             </h2>
             <p>
               SEKH is provided on an &ldquo;as is&rdquo; and &ldquo;as available&rdquo; basis
@@ -172,7 +219,7 @@ export function Terms() {
 
           <section className="space-y-3">
             <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-ink">
-              9. Governing Law
+              10. Governing Law
             </h2>
             <p>
               These Terms are governed by the laws of the{' '}
@@ -184,7 +231,7 @@ export function Terms() {
 
           <section className="space-y-3">
             <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-ink">
-              10. Changes &amp; Contact
+              11. Changes &amp; Contact
             </h2>
             <p>
               We may revise these Terms periodically by updating the effective date on this page.

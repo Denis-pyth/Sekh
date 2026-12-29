@@ -1,8 +1,10 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { toFriendlyError } from '../../../lib/friendlyError';
+import { emitBillingUpdated } from '../../../hooks/useBilling';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 export const MAX_VOICE_SECONDS = 120;
+export const TARGET_VOICE_BITRATE = 32000; // 32 kbps Opus: ~240 KB/min (~1.2 MB for 5-min Pro notes)
 export const WAVEFORM_BAR_COUNT = 12;
 
 const RESTING_LEVELS = [0.16, 0.24, 0.34, 0.22, 0.42, 0.28, 0.44, 0.26, 0.36, 0.22, 0.28, 0.16];
@@ -38,11 +40,17 @@ function pickSupportedMimeType(): string {
   return 'audio/webm';
 }
 
-export function useVoiceDictation(onTranscript: (text: string) => void) {
+export function useVoiceDictation(
+  onTranscript: (text: string) => void,
+  maxSeconds: number = MAX_VOICE_SECONDS
+) {
+  const maxSecondsRef = useRef(maxSeconds);
+  maxSecondsRef.current = maxSeconds;
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceRequiresAuth, setVoiceRequiresAuth] = useState(false);
+  const [voiceRequiresUpgrade, setVoiceRequiresUpgrade] = useState(false);
   const [canPause, setCanPause] = useState(false);
   const [audioLevels, setAudioLevels] = useState<number[]>(RESTING_LEVELS);
   const [hasLiveAudioMeter, setHasLiveAudioMeter] = useState(false);
@@ -85,7 +93,7 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
     timerRef.current = window.setInterval(() => {
       setElapsedSeconds((s) => {
         const next = s + 1;
-        if (next >= MAX_VOICE_SECONDS) {
+        if (next >= maxSecondsRef.current) {
           stopRef.current();
         }
         return next;
@@ -284,6 +292,7 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
   const startRecording = useCallback(async () => {
     setVoiceError(null);
     setVoiceRequiresAuth(false);
+    setVoiceRequiresUpgrade(false);
 
     if (!hasMediaRecorder) {
       startBrowserSpeechFallback();
@@ -296,7 +305,15 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
       initAudioMeter(stream);
 
       const mimeType = pickSupportedMimeType();
-      const recorder = new MediaRecorder(stream, { mimeType });
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, {
+          mimeType,
+          audioBitsPerSecond: TARGET_VOICE_BITRATE,
+        });
+      } catch {
+        recorder = new MediaRecorder(stream, { mimeType });
+      }
       mediaRecorderRef.current = recorder;
       chunksRef.current = [];
       discardNextStopRef.current = false;
@@ -342,8 +359,11 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
 
           const data = await response.json().catch(() => ({}));
           if (!response.ok) {
-            if (response.status === 429 && data.requiresAuth) {
+            if ((response.status === 429 || response.status === 401) && data.requiresAuth) {
               setVoiceRequiresAuth(true);
+            }
+            if (response.status === 402 || data.requiresUpgrade) {
+              setVoiceRequiresUpgrade(true);
             }
             throw new Error(
               toFriendlyError(
@@ -354,6 +374,7 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
           }
 
           if (data.transcript) {
+            emitBillingUpdated();
             onTranscript(data.transcript);
           }
         } catch (err) {
@@ -465,15 +486,17 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
     setVoiceState('idle');
     setVoiceError(null);
     setVoiceRequiresAuth(false);
+    setVoiceRequiresUpgrade(false);
   }, [cleanupMedia]);
 
   return {
     isSupported,
     voiceState,
     elapsedSeconds,
-    maxSeconds: MAX_VOICE_SECONDS,
+    maxSeconds,
     voiceError,
     voiceRequiresAuth,
+    voiceRequiresUpgrade,
     canPause,
     audioLevels,
     hasLiveAudioMeter,
@@ -487,6 +510,7 @@ export function useVoiceDictation(onTranscript: (text: string) => void) {
     clearVoiceError: () => {
       setVoiceError(null);
       setVoiceRequiresAuth(false);
+      setVoiceRequiresUpgrade(false);
     },
   };
 }

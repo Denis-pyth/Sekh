@@ -171,6 +171,14 @@ export function Auth() {
               </li>
             ))}
           </ul>
+
+          <div className="rounded-[10px] bg-surface border border-line px-4 py-3.5 space-y-1">
+            <p className="text-[12.5px] font-semibold text-ink">Included free forever</p>
+            <p className="text-[12.5px] text-ink-secondary leading-relaxed">
+              Unlimited manual notes &amp; cloud sync · 2 AI captures/day (5/week) · 3-min voice
+              notes · 4 monthly reports (up to 30 days) · 1 workspace integration.
+            </p>
+          </div>
         </div>
 
         <p className="relative z-10 flex items-center gap-2 text-[12.5px] text-ink-muted">
@@ -197,7 +205,8 @@ export function Auth() {
               Sign in to SEKH
             </h2>
             <p className="text-[14px] text-ink-secondary leading-relaxed">
-              Sign in free to sync your work journal, reminders, and workspace integrations.
+              Free forever: 2 AI captures/day (5/week), 3-min voice notes, 4 reports/month, and
+              cloud sync across devices.
             </p>
           </div>
 

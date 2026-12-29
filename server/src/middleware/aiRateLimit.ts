@@ -1,58 +1,65 @@
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
-import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { optionalSessionUserId } from './userContext.js';
+import {
+  checkAiQuota,
+  getUserEntitlement,
+  type AiUsageKind,
+} from '../services/billing/index.js';
+import type { PlanTier } from '../contracts/index.js';
 
-export type AiRateLimitKind = 'transcribe' | 'capture' | 'report';
+export type AiRateLimitKind = AiUsageKind;
 
-interface RequestWithOptionalAuth extends Request {
+export interface RequestWithAiQuota extends Request {
   authUserId?: string | null;
+  userPlanTier?: PlanTier;
+  commitAiUsage?: () => Promise<void>;
 }
 
-const attachOptionalAuth: RequestHandler = async (req, _res, next) => {
-  (req as RequestWithOptionalAuth).authUserId = await optionalSessionUserId(req);
-  next();
-};
-
-const authAiLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  limit: 30,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  keyGenerator: (req) => `user:${(req as RequestWithOptionalAuth).authUserId || 'unknown'}`,
-  message: {
-    error: "You've reached the hourly AI limit (30 requests/hour). Please try again shortly.",
-    code: 'USER_RATE_LIMIT',
-  },
-});
-
-function createGuestLimiter() {
-  return rateLimit({
-    windowMs: 24 * 60 * 60 * 1000, // 24 hours
-    limit: 3,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    keyGenerator: (req) => `guest:${ipKeyGenerator(req.ip || 'unknown')}`,
-    message: {
-      error:
-        "You've reached the free guest limit for today. Sign in free to unlock higher limits and cloud sync.",
-      code: 'GUEST_RATE_LIMIT',
-      requiresAuth: true,
-    },
-  });
-}
-
-const guestLimiters: Record<AiRateLimitKind, RequestHandler> = {
-  transcribe: createGuestLimiter(),
-  capture: createGuestLimiter(),
-  report: createGuestLimiter(),
-};
-
+/**
+ * Persistent Postgres-backed AI quota middleware (replaces volatile in-memory counters).
+ * - Guest: 3 AI captures per 30 days per IP (no AI reports)
+ * - Free: 15 AI captures/month (voice transcribe + compile within 15 min = 1 credit), 2 AI reports/month
+ * - Pro: 300 AI captures/month, 50 AI reports/month
+ *
+ * Attaches `req.commitAiUsage()` so route handlers only burn a credit AFTER Gemini succeeds.
+ */
 export function createAiRateLimit(kind: AiRateLimitKind): RequestHandler[] {
-  const dispatch: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
-    if ((req as RequestWithOptionalAuth).authUserId) {
-      return authAiLimiter(req, res, next);
+  const enforce: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = await optionalSessionUserId(req);
+      const entitlement = await getUserEntitlement(userId);
+      const quota = await checkAiQuota({
+        userId,
+        tier: entitlement.tier,
+        guestIp: req.ip,
+        kind,
+      });
+
+      if (!quota.allowed) {
+        return res.status(quota.status).json({
+          error: quota.error,
+          code: quota.code,
+          requiresAuth: Boolean(quota.requiresAuth),
+          requiresUpgrade: Boolean(quota.requiresUpgrade),
+          feature: quota.feature,
+          used: quota.used,
+          limit: quota.limit,
+          resetsAt: quota.resetsAt,
+        });
+      }
+
+      const typedReq = req as RequestWithAiQuota;
+      typedReq.authUserId = userId;
+      typedReq.userPlanTier = entitlement.tier;
+      typedReq.commitAiUsage = quota.commit;
+      return next();
+    } catch (err) {
+      console.error(`[createAiRateLimit:${kind}] Quota check failed:`, err);
+      return res.status(503).json({
+        error: 'Unable to verify AI usage quota right now. Please try again shortly.',
+      });
     }
-    return guestLimiters[kind](req, res, next);
   };
-  return [attachOptionalAuth, dispatch];
+
+  return [enforce];
 }

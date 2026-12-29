@@ -13,12 +13,14 @@ import {
   Sun,
   ArrowRight,
   LogIn,
+  Layers,
 } from 'lucide-react';
 import { SekhLogo } from './SekhLogo';
 import { QuickVoiceSheet } from './QuickVoiceSheet';
 import { GuestSignInNudge } from './GuestSignInNudge';
 import { ModalDialog } from './ModalDialog';
 import { useAuth } from '../hooks/useAuth';
+import { useBilling } from '../hooks/useBilling';
 import { useTheme } from '../hooks/useTheme';
 import {
   DATA_SYNCED_EVENT,
@@ -71,6 +73,7 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
+  const { isPro, openUpgradeModal } = useBilling();
   const { resolvedTheme, toggleTheme } = useTheme();
 
   const [showQuickVoice, setShowQuickVoice] = useState(false);
@@ -176,19 +179,16 @@ export function Layout() {
           </NavLink>
         </div>
 
-        {/* Integrated Global Search Trigger (Cmd/Ctrl+K) */}
+        {/* Clean Search Trigger */}
         <div className="px-3 pb-3 shrink-0">
           <button
             type="button"
             onClick={openSearchDialog}
             aria-label="Search work journal and reminders"
-            className="w-full h-9 px-2.5 rounded-[8px] bg-surface border border-line hover:border-line-focus text-ink-muted hover:text-ink text-[13px] flex items-center justify-between gap-2 transition-colors duration-150 cursor-pointer"
+            className="w-full h-9 px-3 rounded-[8px] bg-surface border border-line hover:border-line-focus text-ink-muted hover:text-ink text-[13px] flex items-center gap-2 transition-colors duration-150 cursor-pointer"
           >
-            <span className="inline-flex items-center gap-2 min-w-0">
-              <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Search…</span>
-            </span>
-            <kbd className="sekh-kbd shrink-0">⌘K</kbd>
+            <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Search…</span>
           </button>
         </div>
 
@@ -236,8 +236,26 @@ export function Layout() {
           })}
         </nav>
 
-        {/* Sidebar Footer: Appearance Toggle + User Card */}
-        <div className="p-3 border-t border-line space-y-2 shrink-0">
+        {/* Sidebar Footer: Clean Plans Row + Appearance Toggle + User Card */}
+        <div className="p-3 border-t border-line space-y-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => openUpgradeModal()}
+            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-[8px] text-[13px] font-medium text-ink-secondary hover:text-ink hover:bg-surface-2/70 transition-colors duration-150 cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{isPro ? 'Pro plan' : 'Plans'}</span>
+            </span>
+            <span
+              className={`text-[11.5px] font-semibold shrink-0 ${
+                isPro ? 'text-accent' : 'text-accent'
+              }`}
+            >
+              {isPro ? 'Active' : 'Upgrade'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={toggleTheme}
@@ -304,6 +322,19 @@ export function Layout() {
           </NavLink>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openUpgradeModal()}
+              aria-label={isPro ? 'View Pro plan' : 'View plans'}
+              className={`h-9 px-2.5 rounded-[8px] border text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                isPro
+                  ? 'bg-accent-bg border-accent-border text-accent'
+                  : 'bg-surface border-line text-ink hover:border-line-focus'
+              }`}
+            >
+              <span>{isPro ? 'Pro' : 'Plans'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowQuickVoice(true)}
@@ -430,7 +461,7 @@ export function Layout() {
                   <Mic className="w-4 h-4 text-accent" aria-hidden="true" />
                   <span>Record with Voice</span>
                 </span>
-                <kbd className="sekh-kbd">V</kbd>
+                <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -444,7 +475,7 @@ export function Layout() {
                   <SquarePen className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   <span>Write Note</span>
                 </span>
-                <kbd className="sekh-kbd">N</kbd>
+                <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
               </button>
             </div>
           )}

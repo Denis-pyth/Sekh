@@ -14,8 +14,10 @@ import {
   Pencil,
   Trash2,
   Inbox,
+  Lock,
 } from 'lucide-react';
 import { useWorkJournal, type WorkLogUpdates } from '../features/journal/useWorkJournal';
+import { useBilling } from '../hooks/useBilling';
 import { ModalDialog } from '../components/ModalDialog';
 import { MarkdownDocument } from '../components/MarkdownDocument';
 import {
@@ -57,6 +59,7 @@ export function Home() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { logs, syncStatus, updateLog, deleteLog, importLogs, resetToSeeds } = useWorkJournal();
+  const { canUseExport, openUpgradeModal } = useBilling();
 
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') || '');
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
@@ -195,6 +198,14 @@ export function Home() {
 
   const handleExportPdf = () => {
     setExportMenuOpen(false);
+    if (!canUseExport('pdf')) {
+      openUpgradeModal({
+        reason:
+          '1-click Vector PDF and Word (.doc) exports are included in SEKH Pro. Markdown (.md) and JSON backup are always free.',
+        feature: 'exports',
+      });
+      return;
+    }
     const md = buildJournalMarkdown(logs);
     exportAsPdf({
       title: 'Work Journal',
@@ -205,6 +216,14 @@ export function Home() {
 
   const handleExportWord = () => {
     setExportMenuOpen(false);
+    if (!canUseExport('word')) {
+      openUpgradeModal({
+        reason:
+          '1-click Vector PDF and Word (.doc) exports are included in SEKH Pro. Markdown (.md) and JSON backup are always free.',
+        feature: 'exports',
+      });
+      return;
+    }
     const md = buildJournalMarkdown(logs);
     exportAsWordDoc({
       filename: `sekh-work-journal-${new Date().toISOString().split('T')[0]}.doc`,
@@ -315,19 +334,29 @@ export function Home() {
                   type="button"
                   onClick={handleExportPdf}
                   disabled={logs.length === 0}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-[13px] font-medium text-ink hover:bg-surface-2 text-left disabled:opacity-40 cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[13px] font-medium text-ink hover:bg-surface-2 text-left disabled:opacity-40 cursor-pointer"
                 >
-                  <FileText className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                  <span>PDF document</span>
+                  <span className="inline-flex items-center gap-2">
+                    <FileText className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                    <span>PDF document</span>
+                  </span>
+                  {!canUseExport('pdf') && (
+                    <Lock className="w-3 h-3 text-ink-muted shrink-0" aria-label="Pro feature" />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={handleExportWord}
                   disabled={logs.length === 0}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-[13px] text-ink hover:bg-surface-2 text-left disabled:opacity-40 cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[13px] text-ink hover:bg-surface-2 text-left disabled:opacity-40 cursor-pointer"
                 >
-                  <FileText className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-                  <span>Word (.doc)</span>
+                  <span className="inline-flex items-center gap-2">
+                    <FileText className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                    <span>Word (.doc)</span>
+                  </span>
+                  {!canUseExport('word') && (
+                    <Lock className="w-3 h-3 text-ink-muted shrink-0" aria-label="Pro feature" />
+                  )}
                 </button>
                 <button
                   type="button"

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import {
   addDaysIso,
   addMonthsIso,
@@ -24,15 +24,16 @@ export interface DateRangePresetMeta {
   id: Exclude<DateRangePresetId, 'custom'>;
   label: string;
   shortLabel: string;
+  approxDays: number;
 }
 
 export const PRESET_META: DateRangePresetMeta[] = [
-  { id: '3d', label: 'Last 3 days', shortLabel: '3 days' },
-  { id: '7d', label: 'Last 7 days', shortLabel: '7 days' },
-  { id: '14d', label: 'Last 14 days', shortLabel: '14 days' },
-  { id: '30d', label: 'Last 30 days', shortLabel: '30 days' },
-  { id: '90d', label: 'Last 3 months', shortLabel: '3 months' },
-  { id: '180d', label: 'Last 6 months', shortLabel: '6 months' },
+  { id: '3d', label: 'Last 3 days', shortLabel: '3 days', approxDays: 3 },
+  { id: '7d', label: 'Last 7 days', shortLabel: '7 days', approxDays: 7 },
+  { id: '14d', label: 'Last 14 days', shortLabel: '14 days', approxDays: 14 },
+  { id: '30d', label: 'Last 30 days', shortLabel: '30 days', approxDays: 30 },
+  { id: '90d', label: 'Last 3 months', shortLabel: '3 months', approxDays: 90 },
+  { id: '180d', label: 'Last 6 months', shortLabel: '6 months', approxDays: 180 },
 ];
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as const;
@@ -69,9 +70,15 @@ interface DateRangePickerProps {
   value: DateRangeValue;
   onChange: (next: DateRangeValue) => void;
   activeDates?: Set<string>;
+  maxFreeDays?: number | null;
 }
 
-export function DateRangePicker({ value, onChange, activeDates }: DateRangePickerProps) {
+export function DateRangePicker({
+  value,
+  onChange,
+  activeDates,
+  maxFreeDays = null,
+}: DateRangePickerProps) {
   const rawId = useId();
   const popoverId = `sekh-range-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -244,18 +251,22 @@ export function DateRangePicker({ value, onChange, activeDates }: DateRangePicke
             <div className="grid grid-cols-2 sm:grid-cols-1 gap-1">
               {PRESET_META.map((preset) => {
                 const selected = value.presetId === preset.id;
+                const isProOnly = maxFreeDays !== null && preset.approxDays > maxFreeDays;
                 return (
                   <button
                     key={preset.id}
                     type="button"
                     onClick={() => handlePresetClick(preset.id)}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-[6px] text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-[6px] text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
                       selected
                         ? 'bg-accent-bg text-accent font-semibold'
                         : 'text-ink-secondary hover:bg-surface-2 hover:text-ink font-medium'
                     }`}
                   >
-                    {preset.label}
+                    <span>{preset.label}</span>
+                    {isProOnly && (
+                      <Lock className="w-3 h-3 text-ink-muted shrink-0" aria-label="Pro feature" />
+                    )}
                   </button>
                 );
               })}
@@ -409,12 +420,18 @@ export function DateRangePicker({ value, onChange, activeDates }: DateRangePicke
                     ? `${formatCompactRange(previewStart, previewEnd)} (${draftSpan}d)`
                     : 'Select end date'}
                 </p>
-                {activeDates && activeDates.size > 0 && (
+                {activeDates && activeDates.size > 0 ? (
                   <p className="flex items-center gap-1.5 text-[11px] text-ink-muted mt-0.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true" />
-                    <span>Entry logged</span>
+                    <span>
+                      Entry logged{maxFreeDays !== null ? ` · ≤${maxFreeDays}d free` : ''}
+                    </span>
                   </p>
-                )}
+                ) : maxFreeDays !== null ? (
+                  <p className="text-[11px] text-ink-muted mt-0.5">
+                    Up to {maxFreeDays}d free · unlimited on Pro
+                  </p>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">

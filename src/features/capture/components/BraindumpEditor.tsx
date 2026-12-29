@@ -12,6 +12,8 @@ import {
   BookmarkCheck,
 } from 'lucide-react';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
+import { useAuth } from '../../../hooks/useAuth';
+import { useBilling, formatResetCountdown } from '../../../hooks/useBilling';
 import { InlineNotice } from '../../../components/InlineNotice';
 import type { StandupFormat } from '../../../types/contracts';
 
@@ -36,6 +38,7 @@ interface BraindumpEditorProps {
   onDismissRestored: () => void;
   error?: string | null;
   errorRequiresAuth?: boolean;
+  errorRequiresUpgrade?: boolean;
   onDismissError?: () => void;
   resetNonce?: number;
 }
@@ -65,9 +68,20 @@ export function BraindumpEditor({
   onDismissRestored,
   error,
   errorRequiresAuth = false,
+  errorRequiresUpgrade = false,
   onDismissError,
   resetNonce = 0,
 }: BraindumpEditorProps) {
+  const { isAuthenticated } = useAuth();
+  const {
+    status: billingStatus,
+    isPro,
+    maxVoiceSeconds,
+    capturesRemainingToday,
+    capturesRemainingThisWeek,
+    effectiveCapturesRemainingNow,
+    openUpgradeModal,
+  } = useBilling();
   const handleVoiceTranscript = useCallback(
     (transcript: string) => {
       onVoiceCaptured(transcript);
@@ -86,6 +100,7 @@ export function BraindumpEditor({
     maxSeconds,
     voiceError,
     voiceRequiresAuth,
+    voiceRequiresUpgrade,
     canPause,
     audioLevels,
     hasLiveAudioMeter,
@@ -93,7 +108,7 @@ export function BraindumpEditor({
     togglePause,
     resetVoice,
     clearVoiceError,
-  } = useVoiceDictation(handleVoiceTranscript);
+  } = useVoiceDictation(handleVoiceTranscript, maxVoiceSeconds);
 
   useEffect(() => {
     if (resetNonce > 0) {
@@ -255,8 +270,26 @@ export function BraindumpEditor({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 text-[12.5px] text-ink-muted pt-0.5">
-                <span>Transcript appears below for quick edits.</span>
+              <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-muted pt-0.5">
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>Transcript appears below for quick edits.</span>
+                  {!isPro && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openUpgradeModal({
+                          reason: isAuthenticated
+                            ? 'Upgrade to SEKH Pro for 5-minute voice recordings and 15 AI captures/day.'
+                            : 'Sign in free for 3-minute voice recordings, or upgrade to Pro for 5-minute voice notes.',
+                          feature: 'voice_cap',
+                        })
+                      }
+                      className="text-accent font-medium hover:underline cursor-pointer"
+                    >
+                      5m on Pro
+                    </button>
+                  )}
+                </span>
                 <label className="inline-flex items-center gap-2 cursor-pointer select-none text-ink shrink-0">
                   <input
                     type="checkbox"
@@ -330,7 +363,6 @@ export function BraindumpEditor({
                 <span>Clear</span>
               </button>
             )}
-            <span className="hidden sm:inline sekh-tabular">⌘/Ctrl+Enter</span>
           </div>
         </div>
       </div>
@@ -344,9 +376,26 @@ export function BraindumpEditor({
             clearVoiceError();
             onDismissError?.();
           }}
-          autoDismissMs={errorRequiresAuth || voiceRequiresAuth ? 0 : 9000}
+          autoDismissMs={
+            errorRequiresAuth || voiceRequiresAuth || errorRequiresUpgrade || voiceRequiresUpgrade
+              ? 0
+              : 9000
+          }
           action={
-            errorRequiresAuth || voiceRequiresAuth ? (
+            errorRequiresUpgrade || voiceRequiresUpgrade ? (
+              <button
+                type="button"
+                onClick={() =>
+                  openUpgradeModal({
+                    reason: error || voiceError || 'Upgrade to SEKH Pro for 300 AI captures/month.',
+                    feature: 'ai_captures',
+                  })
+                }
+                className="text-[12px] font-semibold text-accent hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Upgrade to Pro →
+              </button>
+            ) : errorRequiresAuth || voiceRequiresAuth ? (
               <Link
                 to="/auth"
                 className="text-[12px] font-semibold text-accent hover:underline whitespace-nowrap"
@@ -398,6 +447,89 @@ export function BraindumpEditor({
             );
           })}
         </div>
+      </div>
+
+      {/* Quiet AI Capture Cadence Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[8px] bg-surface-2/60 border border-line-subtle text-[12px]">
+        {!isAuthenticated ? (
+          <>
+            <span className="sekh-tabular text-ink-secondary">
+              {capturesRemainingToday > 0 ? (
+                <>
+                  <strong className="font-semibold text-ink">
+                    {capturesRemainingToday} of {billingStatus.usage.aiCapturesDailyLimit}
+                  </strong>{' '}
+                  free {capturesRemainingToday === 1 ? 'try' : 'tries'} left
+                </>
+              ) : (
+                <strong className="font-semibold text-ink">0 free tries left</strong>
+              )}
+            </span>
+            <div className="flex items-center gap-3">
+              <Link
+                to="/auth"
+                className="font-semibold text-accent hover:underline whitespace-nowrap"
+              >
+                Sign in free
+              </Link>
+              <button
+                type="button"
+                onClick={() => openUpgradeModal({ feature: 'ai_captures' })}
+                className="font-medium text-ink-secondary hover:text-ink hover:underline whitespace-nowrap cursor-pointer"
+              >
+                See Pro
+              </button>
+            </div>
+          </>
+        ) : isPro ? (
+          <>
+            <span className="sekh-tabular text-ink-secondary">
+              <strong className="font-semibold text-ink">Pro</strong> · {capturesRemainingToday}{' '}
+              left today · {capturesRemainingThisWeek} this week
+            </span>
+            <span className="sekh-tabular text-ink-muted">
+              {Math.round(maxVoiceSeconds / 60)}m voice
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="sekh-tabular text-ink-secondary">
+              {effectiveCapturesRemainingNow > 0 ? (
+                <>
+                  <strong className="font-semibold text-ink">{capturesRemainingToday}</strong> left
+                  today ·{' '}
+                  <strong className="font-semibold text-ink">{capturesRemainingThisWeek}</strong>{' '}
+                  this week
+                </>
+              ) : capturesRemainingToday === 0 ? (
+                <>
+                  <strong className="font-semibold text-ink">Daily limit reached</strong> · resets{' '}
+                  {formatResetCountdown(billingStatus.usage.dailyResetsAt)}
+                </>
+              ) : (
+                <>
+                  <strong className="font-semibold text-ink">Weekly limit reached</strong> · resets
+                  Monday
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                openUpgradeModal({
+                  reason:
+                    effectiveCapturesRemainingNow === 0
+                      ? 'Upgrade to SEKH Pro for 15 AI captures/day (75/week) and 5-minute voice recordings.'
+                      : undefined,
+                  feature: 'ai_captures',
+                })
+              }
+              className="font-semibold text-accent hover:underline whitespace-nowrap cursor-pointer"
+            >
+              {effectiveCapturesRemainingNow <= 1 ? 'Upgrade →' : 'See Pro'}
+            </button>
+          </>
+        )}
       </div>
 
       {/* 50/50 Bottom Actions */}

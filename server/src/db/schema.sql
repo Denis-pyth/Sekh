@@ -100,3 +100,54 @@ CREATE TABLE IF NOT EXISTS integration_connections (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_provider ON integration_connections (user_id, provider);
+
+-- 5. PROVIDER-AGNOSTIC SUBSCRIPTIONS & BILLING LEDGER
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan VARCHAR(32) NOT NULL DEFAULT 'free',
+  status VARCHAR(32) NOT NULL DEFAULT 'active',
+  provider VARCHAR(64) NOT NULL DEFAULT 'manual',
+  billing_mode VARCHAR(20) NOT NULL DEFAULT 'recurring',
+  interval VARCHAR(20) NOT NULL DEFAULT 'monthly',
+  currency VARCHAR(10) NOT NULL DEFAULT 'USD',
+  provider_customer_id VARCHAR(255),
+  provider_subscription_id VARCHAR(255),
+  provider_reference VARCHAR(255),
+  current_period_start TIMESTAMPTZ,
+  current_period_end TIMESTAMPTZ,
+  cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_user ON subscriptions (user_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_provider_sub ON subscriptions (provider, provider_subscription_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_provider_cust ON subscriptions (provider, provider_customer_id);
+
+CREATE TABLE IF NOT EXISTS billing_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider VARCHAR(64) NOT NULL,
+  provider_event_id VARCHAR(255) NOT NULL,
+  event_type VARCHAR(100) NOT NULL,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_provider_event ON billing_events (provider, provider_event_id);
+
+-- 6. PERSISTENT AI USAGE TRACKING (Signed-in Monthly & Guest 30-Day IP Quotas)
+CREATE TABLE IF NOT EXISTS ai_usage_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  guest_hash VARCHAR(64),
+  kind VARCHAR(32) NOT NULL,
+  month_key VARCHAR(7) NOT NULL,
+  voice_credit_group VARCHAR(64),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_user_month_kind ON ai_usage_events (user_id, month_key, kind);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_guest_created ON ai_usage_events (guest_hash, created_at DESC);

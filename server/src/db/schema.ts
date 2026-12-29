@@ -11,6 +11,7 @@ import {
   bigint,
   primaryKey,
   uniqueIndex,
+  index,
 } from 'drizzle-orm/pg-core';
 import type { AdapterAccountType } from '@auth/core/adapters';
 
@@ -148,3 +149,78 @@ export type User = typeof users.$inferSelect;
 export type WorkLog = typeof workLogs.$inferSelect;
 export type Reminder = typeof reminders.$inferSelect;
 export type IntegrationConnection = typeof integrationConnections.$inferSelect;
+
+// -----------------------------------------------------------------------------
+// 5. PROVIDER-AGNOSTIC SUBSCRIPTIONS & BILLING LEDGER
+// -----------------------------------------------------------------------------
+
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    plan: varchar('plan', { length: 32 }).default('free').notNull(), // 'free' | 'pro'
+    status: varchar('status', { length: 32 }).default('active').notNull(), // 'active' | 'trialing' | 'past_due' | 'canceled' | 'expired' | 'incomplete'
+    provider: varchar('provider', { length: 64 }).default('manual').notNull(), // open string: 'polar' | 'paystack' | 'paddle' | 'stripe' | 'manual' | ...
+    billingMode: varchar('billing_mode', { length: 20 }).default('recurring').notNull(), // 'recurring' | 'pass'
+    interval: varchar('interval', { length: 20 }).default('monthly').notNull(), // 'monthly' | 'annual'
+    currency: varchar('currency', { length: 10 }).default('USD').notNull(),
+    providerCustomerId: varchar('provider_customer_id', { length: 255 }),
+    providerSubscriptionId: varchar('provider_subscription_id', { length: 255 }),
+    providerReference: varchar('provider_reference', { length: 255 }),
+    currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
+    currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').default(false).notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('idx_subscriptions_user').on(table.userId),
+    index('idx_subscriptions_provider_sub').on(table.provider, table.providerSubscriptionId),
+    index('idx_subscriptions_provider_cust').on(table.provider, table.providerCustomerId),
+  ]
+);
+
+export const billingEvents = pgTable(
+  'billing_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    provider: varchar('provider', { length: 64 }).notNull(),
+    providerEventId: varchar('provider_event_id', { length: 255 }).notNull(),
+    eventType: varchar('event_type', { length: 100 }).notNull(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    payload: jsonb('payload').$type<Record<string, unknown>>().default({}).notNull(),
+    processedAt: timestamp('processed_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('idx_billing_events_provider_event').on(table.provider, table.providerEventId),
+  ]
+);
+
+// -----------------------------------------------------------------------------
+// 6. PERSISTENT AI USAGE EVENTS (Signed-In Monthly & Guest 30-Day IP Quotas)
+// -----------------------------------------------------------------------------
+
+export const aiUsageEvents = pgTable(
+  'ai_usage_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    guestHash: varchar('guest_hash', { length: 64 }),
+    kind: varchar('kind', { length: 32 }).notNull(), // 'capture' | 'transcribe' | 'report'
+    monthKey: varchar('month_key', { length: 7 }).notNull(), // 'YYYY-MM'
+    voiceCreditGroup: varchar('voice_credit_group', { length: 64 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_ai_usage_user_month_kind').on(table.userId, table.monthKey, table.kind),
+    index('idx_ai_usage_guest_created').on(table.guestHash, table.createdAt),
+  ]
+);
+
+export type SubscriptionRow = typeof subscriptions.$inferSelect;
+export type BillingEventRow = typeof billingEvents.$inferSelect;
+export type AiUsageEventRow = typeof aiUsageEvents.$inferSelect;

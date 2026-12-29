@@ -15,7 +15,6 @@ import {
 import {
   buildJournalMarkdown,
   exportAsMarkdown,
-  exportAsPdf,
 } from '../lib/exportDocument';
 import type { WorkLogDTO } from '../features/journal/types';
 
@@ -182,21 +181,23 @@ export function GuestSignInNudge() {
     }
   };
 
-  const handleDownloadPdf = () => {
-    const journal = readLocalJournal();
-    exportAsPdf({
-      title: 'Work Journal',
-      subtitle: `${journal.length} documented ${journal.length === 1 ? 'entry' : 'entries'}`,
-      markdown: buildJournalMarkdown(journal),
-    });
-  };
-
   const handleDownloadMarkdown = () => {
     const journal = readLocalJournal();
     exportAsMarkdown(
       `sekh-work-journal-${new Date().toISOString().split('T')[0]}.md`,
       buildJournalMarkdown(journal)
     );
+  };
+
+  const handleDownloadJson = () => {
+    const journal = readLocalJournal();
+    const blob = new Blob([JSON.stringify(journal, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sekh-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   if (mode === 'none' || isAuthenticated || loading || isExcludedRoute) {
@@ -213,10 +214,10 @@ export function GuestSignInNudge() {
     : 'Keep your work synced & backed up';
 
   const description = isGate
-    ? 'You have been actively using SEKH as a guest for over 3 hours. Sign in free to sync your local journal across devices and unlock higher AI limits.'
+    ? 'You have been actively using SEKH as a guest for over 3 hours. Sign in free to sync your local journal across devices and unlock 2 AI captures/day (5/week) plus 3-min voice notes.'
     : isWelcome
-    ? 'Sign in free to sync your journal across devices, connect Slack, Notion, Jira & Calendar, and unlock higher AI limits.'
-    : "You've been working in local-only Guest mode. Sign in free so your entries and reminders stay synced across devices.";
+    ? 'Sign in free for 2 AI captures/day (5/week), 3-min voice notes, 4 monthly reports, cloud sync, and workspace integrations.'
+    : "You've been working in local-only Guest mode. Sign in free for daily AI captures, cloud sync across devices, and 4 monthly reports.";
 
   return (
     <ModalDialog
@@ -307,18 +308,18 @@ export function GuestSignInNudge() {
           <div className="space-y-2 pt-1">
             <button
               type="button"
-              onClick={handleDownloadPdf}
+              onClick={handleDownloadMarkdown}
               className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[8px] border border-line bg-surface hover:bg-surface-2 text-ink text-[13px] font-medium transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4 text-accent" aria-hidden="true" />
-              <span>Download my journal (PDF)</span>
+              <span>Download my journal (.md)</span>
             </button>
             <button
               type="button"
-              onClick={handleDownloadMarkdown}
+              onClick={handleDownloadJson}
               className="w-full py-1.5 text-[12.5px] text-ink-muted hover:text-ink underline transition-colors cursor-pointer"
             >
-              Export Markdown (.md)
+              Export JSON backup
             </button>
           </div>
         ) : (

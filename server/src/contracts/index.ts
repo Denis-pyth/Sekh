@@ -177,3 +177,111 @@ export interface PushToNotionResponse {
   pageId: string;
   pageUrl: string;
 }
+
+// -----------------------------------------------------------------------------
+// Billing, Plans & Entitlements Contracts (Provider-Agnostic)
+// -----------------------------------------------------------------------------
+
+export type PlanTier = 'free' | 'pro';
+export type BillingInterval = 'monthly' | 'annual';
+export type BillingCurrency = 'USD' | 'GBP' | 'EUR' | 'NGN';
+export type BillingMode = 'recurring' | 'pass';
+export type SubscriptionStatus =
+  | 'active'
+  | 'trialing'
+  | 'past_due'
+  | 'canceled'
+  | 'expired'
+  | 'incomplete';
+export type ExportFormatKind = 'markdown' | 'json' | 'pdf' | 'word';
+
+export interface PlanLimits {
+  maxAiCapturesPerDay: number;
+  maxAiCapturesPerWeek: number;
+  maxVoiceSeconds: number;
+  maxAiReportsPerMonth: number;
+  maxReportWindowDays: number | null; // null = unlimited
+  allowedReportFormats: ReviewFormat[];
+  allowedExports: ExportFormatKind[];
+  maxActiveIntegrations: number;
+}
+
+export interface BillingCatalogOption {
+  currency: BillingCurrency;
+  symbol: string;
+  monthlyAmount: number;
+  annualAmount: number;
+  monthlyFormatted: string;
+  annualFormatted: string;
+  annualMonthlyEquivalent: string;
+  providerId: string;
+  providerName: string;
+  checkoutAvailable: boolean;
+  billingMode: BillingMode;
+  paymentMethodsLabel: string;
+}
+
+export interface SubscriptionSummary {
+  status: SubscriptionStatus;
+  provider: string;
+  interval: BillingInterval;
+  currency: BillingCurrency;
+  billingMode: BillingMode;
+  currentPeriodStart?: string | null;
+  currentPeriodEnd?: string | null;
+  cancelAtPeriodEnd: boolean;
+  canManagePortal: boolean;
+}
+
+export interface UsageSummary {
+  monthKey: string;
+  aiCapturesUsedToday: number;
+  aiCapturesDailyLimit: number;
+  aiCapturesUsedThisWeek: number;
+  aiCapturesWeeklyLimit: number;
+  aiReportsUsed: number;
+  aiReportsLimit: number;
+  activeIntegrationsCount: number;
+  maxActiveIntegrations: number;
+  maxVoiceSeconds: number;
+  dailyResetsAt: string;
+  weeklyResetsAt: string;
+  monthlyResetsAt: string;
+  isGuest: boolean;
+  guestWindowDays?: number;
+}
+
+export interface BillingStatusResponse {
+  tier: PlanTier;
+  isPro: boolean;
+  isAuthenticated: boolean;
+  subscription: SubscriptionSummary | null;
+  usage: UsageSummary;
+  limits: PlanLimits;
+  catalog: BillingCatalogOption[];
+  defaultCurrency: BillingCurrency;
+  checkoutEnabled: boolean;
+}
+
+export interface CreateCheckoutRequest {
+  interval: BillingInterval;
+  currency: BillingCurrency;
+  provider?: string;
+}
+
+export interface CreateCheckoutResponse {
+  checkoutUrl: string;
+  provider: string;
+  reference?: string;
+}
+
+export interface VerifyPaymentRequest {
+  provider: string;
+  reference: string;
+}
+
+export interface VerifyPaymentResponse {
+  verified: boolean;
+  tier: PlanTier;
+  message: string;
+}
